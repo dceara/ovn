@@ -28,6 +28,7 @@
 #define OVN_FEATURE_CT_LABEL_FLUSH "ct-label-flush"
 #define OVN_FEATURE_CT_STATE_SAVE "ct-state-save"
 #define OVN_FEATURE_REG32 "ovn-32-registers"
+//TODO(FDP-4744): add a new feature name for the chassis_resident_match
 
 /* DEPRECATED: The following features can be removed
  * after the next LTS version release. */
