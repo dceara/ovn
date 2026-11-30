@@ -199,6 +199,7 @@ tunnel_ofport_cb(const void *aux_, const char *port_name, ofp_port_t *ofport)
 static bool
 is_chassis_resident_cb(const void *c_aux_, const char *port_name)
 {
+    //TODO(FDP-4744): make this callback work with both versions of the is_chassis_resident() match.
     const struct condition_aux *c_aux = c_aux_;
 
     /* Store the port name that used to lookup the lport to object reference,

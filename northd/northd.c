@@ -12,6 +12,19 @@
  * limitations under the License.
  */
 
+//TODO(FDP-4744): overall plan
+// 1. commit to change all logical flows that match on "inport == 'port'" to now match on "__inport == <port-binding.tunnel_key>"
+// 2. commit to change all logical flows that match on "outport == 'port'" to now match on "__outport == <port-binding.tunnel_key>"
+// 3. commit to change all logical flows that have as action "outport = 'port'" to now set "__outport = <port-binding.tunnel_key>"
+// 4. do we need a commit for inport setting as action too??
+// 5. commit to handle is_chassis_resident() (see more details in other TODOs in the code)
+//    - this needs to be backwards compatible so we need a feature flag
+// For all of the above, for each individual commit:
+// - this needs to still work with tracing tools (ovn-trace, ovn-detrace) so see Jira comment for options
+
+//TODO(FDP-4744): document the new is_chassis_resident() match in ovn-sb.xml
+//TODO(FDP-4744): ament all tests that check logical flows to use the new is_chassis_resident() match when applicable.
+
 #include <config.h>
 
 #include <stdlib.h>
