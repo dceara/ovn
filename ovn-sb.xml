@@ -3110,8 +3110,23 @@ tcp.flags = RST;
           nonlocal or absent.  The required input port must have this key in
           each member of a logical datapath group.
           <code>ovn-controller</code> ignores the tag if it cannot parse
-          the value as a nonzero unsigned decimal integer.  If both tags
-          are present, <code>in_out_port</code> takes precedence.
+          the value as a nonzero unsigned decimal integer.
+          <code>in_out_port</code> takes precedence when present.
+        </dd>
+        <dt>outport_key</dt>
+        <dd>
+          An optional hint for a logical switch or router flow whose match
+          requires a specific <code>outport</code>.  The value is the assigned
+          <ref table="Port_Binding" column="tunnel_key"/>, written in decimal.
+          <code>ovn-controller</code> tracks binding changes for the key in
+          each local datapath to which the flow applies.  For logical switch
+          egress flows, it can also skip parsing the flow when that port is
+          nonlocal or absent.  The required output port must have this key in
+          each member of a logical datapath group.
+          <code>ovn-controller</code> ignores the tag if it cannot parse
+          the value as a nonzero unsigned decimal integer.  A flow can carry
+          both <code>inport_key</code> and <code>outport_key</code>.
+          <code>in_out_port</code> takes precedence over both when present.
         </dd>
       </dl>
     </column>

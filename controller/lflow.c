@@ -258,18 +258,16 @@ lport_id_is_local(const struct lflow_ctx_in *l_ctx_in,
     return lport_key_is_local(l_ctx_in, lflow_uuid, key);
 }
 
-/* Track the input port key and prune flows on logical switch ingress. */
+/* Track the port key and check its locality when the pipeline requires it. */
 static bool
-lflow_check_inport_key(const struct sbrec_logical_flow *lflow,
-                       const struct local_datapath *ldp,
-                       bool ingress,
-                       const struct lflow_ctx_in *l_ctx_in,
-                       struct lflow_ctx_out *l_ctx_out)
+lflow_check_port_key(const struct sbrec_logical_flow *lflow,
+                     const struct local_datapath *ldp, const char *tag,
+                     bool check_locality,
+                     const struct lflow_ctx_in *l_ctx_in,
+                     struct lflow_ctx_out *l_ctx_out)
 {
-    const char *tag = smap_get(&lflow->tags, "inport_key");
     unsigned int port_key;
-    if (!tag || !str_to_uint(tag, 10, &port_key) || !port_key ||
-        smap_get(&lflow->tags, "in_out_port")) {
+    if (!tag || !str_to_uint(tag, 10, &port_key) || !port_key) {
         return true;
     }
 
@@ -279,8 +277,28 @@ lflow_check_inport_key(const struct sbrec_logical_flow *lflow,
     get_unique_lport_key(ldp->datapath->tunnel_key, port_key, key, sizeof key);
     objdep_mgr_add(l_ctx_out->lflow_deps_mgr, OBJDEP_TYPE_PORTBINDING_KEY,
                    key, &lflow->header_.uuid);
-    return !ingress || !ldp->is_switch ||
+    return !check_locality ||
            lport_key_is_local(l_ctx_in, &lflow->header_.uuid, key);
+}
+
+static bool
+lflow_check_port_keys(const struct sbrec_logical_flow *lflow,
+                      const struct local_datapath *ldp, bool ingress,
+                      const struct lflow_ctx_in *l_ctx_in,
+                      struct lflow_ctx_out *l_ctx_out)
+{
+    if (smap_get(&lflow->tags, "in_out_port")) {
+        return true;
+    }
+
+    /* Track both keys even when the flow is skipped on this datapath. */
+    bool inport_ok = lflow_check_port_key(
+        lflow, ldp, smap_get(&lflow->tags, "inport_key"),
+        ldp->is_switch && ingress, l_ctx_in, l_ctx_out);
+    bool outport_ok = lflow_check_port_key(
+        lflow, ldp, smap_get(&lflow->tags, "outport_key"),
+        ldp->is_switch && !ingress, l_ctx_in, l_ctx_out);
+    return inport_ok && outport_ok;
 }
 
 /* Adds the logical flows from the Logical_Flow table to flow tables. */
@@ -452,7 +470,7 @@ lflow_parse_actions(const struct sbrec_logical_flow *lflow,
  *   parsing.
  * - It doesn't check or touch lflow-cache, because lflow-cache is disabled
  *   when address-sets/port-groups are used.
- * - It checks the input port key hint for each datapath.  A grouped flow can
+ * - It checks the port key hints for each datapath.  A grouped flow can
  *   reference an address set on one datapath while skipping another.
  *
  * Because of these differences, it is just cleaner to keep it as a separate
@@ -477,7 +495,7 @@ consider_lflow_for_added_as_ips__(
     }
 
     bool ingress = !strcmp(lflow->pipeline, "ingress");
-    if (!lflow_check_inport_key(lflow, ldp, ingress, l_ctx_in, l_ctx_out)) {
+    if (!lflow_check_port_keys(lflow, ldp, ingress, l_ctx_in, l_ctx_out)) {
         return true;
     }
 
@@ -1144,7 +1162,7 @@ consider_logical_flow__(const struct sbrec_logical_flow *lflow,
     }
 
     bool ingress = !strcmp(lflow->pipeline, "ingress");
-    if (!lflow_check_inport_key(lflow, ldp, ingress, l_ctx_in, l_ctx_out)) {
+    if (!lflow_check_port_keys(lflow, ldp, ingress, l_ctx_in, l_ctx_out)) {
         return;
     }
 
