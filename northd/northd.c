@@ -6583,12 +6583,13 @@ build_lswitch_port_sec_op(struct ovn_port *op, struct lflow_table *lflows,
 
     ds_clear(match);
     ds_clear(actions);
-    ds_put_format(match, "inport == %s", op->json_key);
+    ds_put_format(match, "__inport == %"PRIu32, op->tunnel_key);
+
     if (!lsp_is_enabled(op->nbsp)) {
         /* Drop packets from disabled logical ports. */
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC,
             100, ds_cstr(match), REGBIT_PORT_SEC_DROP" = 1; next;",
-            op->lflow_ref, WITH_IO_PORT(op->key),
+            op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
             WITH_HINT(&op->nbsp->header_));
 
         ds_clear(match);
@@ -6610,13 +6611,15 @@ build_lswitch_port_sec_op(struct ovn_port *op, struct lflow_table *lflows,
                       ovn_stage_get_table(S_SWITCH_IN_HAIRPIN));
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 70,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
     } else if (queue_id) {
         ds_put_cstr(actions,
                     REGBIT_PORT_SEC_DROP" = check_in_port_sec(); next;");
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 70,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         if (!lsp_is_localnet(op->nbsp) &&
             !ls_has_localnet_port(op->od)) {
@@ -6636,18 +6639,19 @@ build_lswitch_port_sec_op(struct ovn_port *op, struct lflow_table *lflows,
         } else if (ls_has_localnet_port(op->od)) {
             const struct ovn_port *lp = vector_get(&op->od->localnet_ports, 0,
                                                    struct ovn_port *);
-            ds_put_format(match, "outport == %s && inport == %s",
-                          lp->json_key, op->json_key);
+            ds_put_format(match, "outport == %s && __inport == %"PRIu32,
+                          lp->json_key, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_APPLY_PORT_SEC, 110,
                           ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                          WITH_IO_PORT(lp->key),
+                          WITH_INPORT_KEY(op->tunnel_key),
                           WITH_HINT(&lp->nbsp->header_));
         }
     } else if (lsp_is_router(op->nbsp)) {
         ds_put_format(actions, REGBIT_FROM_ROUTER_PORT" = 1; next;");
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 70,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
     }
 }
 

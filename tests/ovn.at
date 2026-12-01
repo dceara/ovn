@@ -4566,7 +4566,8 @@ check ovn-nbctl lsp-set-addresses lp2 f0:00:00:00:00:02
 
 check ovn-nbctl lsp-add lsw0 lp-vtep
 check ovn-nbctl lsp-set-type lp-vtep vtep
-check ovn-nbctl lsp-set-options lp-vtep vtep-physical-switch=br-vtep vtep-logical-switch=lsw0
+check ovn-nbctl lsp-set-options lp-vtep vtep-physical-switch=br-vtep \
+    vtep-logical-switch=lsw0 requested-tnl-key=42
 check ovn-nbctl lsp-set-addresses lp-vtep unknown
 
 # lpr, lr and lrp1 are used for the ARP request handling test only.
@@ -4836,7 +4837,7 @@ echo $response >> 3.expected
 # First ensure basic flow contents are as we expect.
 AT_CHECK([ovn-sbctl lflow-list lsw0 | grep 'reg0[\[14\]]' | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_arp_rsp      ), priority=65535, match=(reg0[[14]] == 1 && (arp || nd_ns)), action=(flags.loopback = 1; next;)
-  table=??(ls_in_check_port_sec), priority=70   , match=(inport == "lp-vtep"), action=(reg0[[14]] = 1; next(pipeline=ingress, table=??);)
+  table=??(ls_in_check_port_sec), priority=70   , match=(__inport == 42), action=(reg0[[14]] = 1; next(pipeline=ingress, table=??);)
   table=??(ls_in_hairpin      ), priority=1000 , match=(reg0[[14]] == 1), action=(next(pipeline=ingress, table=??);)
   table=??(ls_in_hairpin      ), priority=2000 , match=(reg0[[14]] == 1 && is_chassis_resident("cr-lrp1")), action=(next;)
   table=??(ls_in_hairpin      ), priority=2000 , match=(reg0[[14]] == 1 && is_chassis_resident("cr-lrp2")), action=(next;)
