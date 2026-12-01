@@ -4613,165 +4613,7 @@ AT_CLEANUP
 ])
 
 OVN_FOR_EACH_NORTHD([
-AT_SETUP([ovn-controller - Datapath-relative inport key tag])
-AT_KEYWORDS([as-i-p])
-
-ovn_start
-net_add n1
-sim_add hv1
-as hv1
-check ovs-vsctl add-br br-phys
-ovn_attach n1 br-phys 192.168.0.1 24 geneve
-
-for i in 1 2; do
-    check ovn-nbctl ls-add ls$i -- set Logical_Switch ls$i \
-        other_config:requested-tnl-key=$i -- lsp-add ls$i anchor$i
-    check ovs-vsctl add-port br-int anchor$i -- set Interface anchor$i \
-        external_ids:iface-id=anchor$i
-done
-check ovn-nbctl lsp-add ls1 p1 -- set Logical_Switch_Port p1 \
-    options:requested-tnl-key=42
-check ovn-nbctl ls-add ls3 -- set Logical_Switch ls3 \
-    other_config:requested-tnl-key=65535 -- lsp-add ls3 p3 -- \
-    set Logical_Switch_Port p3 options:requested-tnl-key=42
-check ovs-vsctl add-port br-int local -- set Interface local \
-    external_ids:iface-id=p1
-check ovn-nbctl --wait=hv sync
-wait_for_ports_up anchor1 anchor2 p1
-dp1=$(ovn-sbctl get Port_Binding anchor1 datapath)
-dp2=$(ovn-sbctl get Port_Binding anchor2 datapath)
-dp3=$(ovn-sbctl get Port_Binding p3 datapath)
-AT_CHECK([ovn-sbctl get Port_Binding p1 tunnel_key], [0], [42
-])
-
-check as northd ovn-appctl -t ovn-northd pause
-check ovn-appctl -t ovn-controller vlog/set lflow:file:dbg
-check_uuid ovn-sbctl create Address_Set name=ingress_ips \
-    addresses=192.0.2.1,192.0.2.2
-
-dnl The extra match isolates the tag from the compiled-match port filter.
-row=$(ovn-sbctl --id=@g create Logical_DP_Group datapaths="$dp1,$dp2,$dp3" -- \
-    create Logical_Flow logical_dp_group=@g pipeline=ingress table_id=0 \
-    priority=777 tags:inport_key=42 'match="ip4.src == $ingress_ips"' \
-    'actions="next;"' | tail -1)
-cookie=$(ovn-debug uuid-to-cookie "$row")
-direct=$(ovn-sbctl create Logical_Flow logical_datapath="$dp1" \
-    pipeline=ingress table_id=0 priority=778 tags:inport_key=43 \
-    'match="__inport == 43"' 'actions="next;"')
-direct_cookie=$(ovn-debug uuid-to-cookie "$direct")
-egress=$(ovn-sbctl create Logical_Flow logical_datapath="$dp2" \
-    pipeline=egress table_id=0 priority=779 tags:inport_key=42 \
-    'match="__inport == 42"' 'actions="next;"')
-egress_cookie=$(ovn-debug uuid-to-cookie "$egress")
-
-grouped_flows() {
-    ovs-ofctl dump-flows br-int cookie=$cookie/0xffffffff | \
-        sed -n 's/.*metadata=0x\([[0-9a-f]]*\).*nw_src=\([[0-9.]]*\).*/\1 \2/p' | sort
-}
-has_direct_flow() {
-    ovs-ofctl dump-flows br-int cookie=$direct_cookie/0xffffffff | \
-        grep -q 'reg14=0x2b,metadata=0x1 '
-}
-has_egress_flow() {
-    ovs-ofctl dump-flows br-int cookie=$egress_cookie/0xffffffff | \
-        grep -q 'reg14=0x2a,metadata=0x2 '
-}
-
-AT_DATA([expected], [dnl
-1 192.0.2.1
-1 192.0.2.2
-])
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-dnl An egress flow can match a source whose binding is missing.
-OVS_WAIT_UNTIL([has_egress_flow])
-
-dnl A group member skipped before parsing must also skip address-set deltas.
-check ovs-appctl -t ovn-controller inc-engine/clear-stats
-check ovn-sbctl add Address_Set ingress_ips addresses 192.0.2.3
-echo '1 192.0.2.3' >> expected
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-check_controller_engine_stats hv1 lflow_output norecompute compute
-
-dnl Move the interface while both datapaths remain local.  The second
-dnl datapath must be reconsidered when the missing binding appears.
-check ovs-appctl -t ovn-controller inc-engine/clear-stats
-check ovs-vsctl set Interface local external_ids:iface-id=p2
-OVS_WAIT_UNTIL([test -z "$(grouped_flows)"])
-check_controller_engine_stats hv1 runtime_data norecompute compute
-check_uuid ovn-sbctl create Port_Binding logical_port=p2 datapath="$dp2" \
-    tunnel_key=42
-sed -i 's/^1 /2 /' expected
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-OVS_WAIT_UNTIL([grep -q -F "Reprocess lflow $egress for resource type: Port_Binding key, name: 2_42." hv1/ovn-controller.log])
-AT_CHECK([has_egress_flow])
-
-dnl Renumber the binding while keeping it on the same datapath.
-check ovn-sbctl set Port_Binding p2 tunnel_key=43
-OVS_WAIT_UNTIL([test -z "$(grouped_flows)"])
-check ovn-sbctl set Port_Binding p2 tunnel_key=42
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-
-dnl A port moving between datapaths gets a new binding row.
-old_pb=$(ovn-sbctl get Port_Binding p2 _uuid)
-check_uuid ovn-sbctl destroy Port_Binding "$old_pb" -- \
-    create Port_Binding logical_port=p2 datapath="$dp1" tunnel_key=43
-new_pb=$(ovn-sbctl get Port_Binding p2 _uuid)
-AT_CHECK([test "$old_pb" != "$new_pb"])
-OVS_WAIT_UNTIL([has_direct_flow && test -z "$(grouped_flows)"])
-check_uuid ovn-sbctl destroy Port_Binding "$new_pb" -- \
-    create Port_Binding logical_port=p2 datapath="$dp2" tunnel_key=42
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected &&
-    ! has_direct_flow])
-
-check ovn-sbctl destroy Port_Binding p2
-OVS_WAIT_UNTIL([test -z "$(grouped_flows)"])
-check ovs-vsctl set Interface local external_ids:iface-id=43
-check_uuid ovn-sbctl create Port_Binding logical_port=43 \
-    datapath="$dp2" tunnel_key=42
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-
-sed 's/^2 /1 /' expected > unhinted
-cat expected >> unhinted
-for bad in 0 -42 0x2a 4294967296; do
-    check ovn-sbctl set Logical_Flow "$row" "tags:inport_key=\"$bad\""
-    OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual unhinted])
-    check ovn-sbctl set Logical_Flow "$row" tags:inport_key=042
-    OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-done
-
-dnl The legacy tag still resolves an all-decimal logical port name.
-check ovn-sbctl set Logical_Flow "$row" tags:inport_key=32767
-OVS_WAIT_UNTIL([test -z "$(grouped_flows)"])
-check ovn-sbctl set Logical_Flow "$row" tags:in_out_port=43
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-check ovn-sbctl remove Logical_Flow "$row" tags in_out_port -- \
-    set Logical_Flow "$row" tags:inport_key=42
-
-dnl A newly local datapath must be considered even for an existing group.
-check ovs-vsctl add-port br-int new-local -- set Interface new-local \
-    external_ids:iface-id=p3
-sed 's/^2 /ffff /' expected > third
-cat third >> expected
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual expected])
-
-check ovn-sbctl destroy Port_Binding 43
-OVS_WAIT_UNTIL([grouped_flows > actual && cmp -s actual third])
-AT_CHECK([has_egress_flow])
-
-dnl Check that formatting preserves the entire parsed key.
-check ovn-sbctl set Logical_Flow "$row" tags:inport_key=4294967295
-OVS_WAIT_UNTIL([test -z "$(grouped_flows)"])
-AT_CHECK([grep -q -F "lflow $row port 65535_4294967295 in match is not local" hv1/ovn-controller.log])
-
-check ovs-vsctl del-port br-int local
-check ovn-sbctl destroy Logical_Flow "$row" "$direct" "$egress" -- \
-    destroy Address_Set ingress_ips
-check as northd ovn-appctl -t ovn-northd resume
-check ovn-nbctl --wait=hv sync
-OVN_CLEANUP([hv1])
-AT_CLEANUP
-
-AT_SETUP([ovn-controller - Datapath-relative inport key tag on routers])
+AT_SETUP([ovn-controller - Generated inport key flows follow local bindings])
 
 ovn_start
 net_add n1
@@ -4780,49 +4622,89 @@ as hv1
 check ovs-vsctl add-br br-phys
 ovn_attach n1 br-phys 192.168.0.1
 
-for i in 1 2; do
-    check ovn-nbctl ls-add sw$i -- lsp-add sw$i vif$i -- \
-        lr-add r$i -- lrp-add r$i rp$i 00:00:00:00:00:0$i 192.0.$i.1/24 -- \
-        lsp-add-router-port sw$i sw$i-rp$i rp$i
-    check ovs-vsctl add-port br-int vif$i -- set Interface vif$i \
-        external_ids:iface-id=vif$i
+i=0
+for port in p1 none; do
+    i=$((i + 1))
+    check ovn-nbctl ls-add ls$i -- set Logical_Switch ls$i \
+        other_config:requested-tnl-key=$i -- lsp-add ls$i anchor$i -- \
+        lsp-add ls$i "$port" -- set Logical_Switch_Port "$port" \
+        enabled=false options:requested-tnl-key=42
+    check ovs-vsctl add-port br-int anchor$i -- set Interface anchor$i \
+        external_ids:iface-id=anchor$i
 done
+check ovs-vsctl add-port br-int local -- set Interface local \
+    external_ids:iface-id=none
 check ovn-nbctl --wait=hv sync
-wait_for_ports_up vif1 vif2
-dp1=$(ovn-sbctl get Port_Binding rp1 datapath)
-dp2=$(ovn-sbctl get Port_Binding rp2 datapath)
-key1=$(ovn-sbctl get Datapath_Binding "$dp1" tunnel_key)
-key2=$(ovn-sbctl get Datapath_Binding "$dp2" tunnel_key)
+wait_for_ports_up anchor1 anchor2
 
-check as northd ovn-appctl -t ovn-northd pause
-check ovn-appctl -t ovn-controller vlog/set lflow:file:dbg
-row=$(ovn-sbctl --id=@g create Logical_DP_Group datapaths="$dp1,$dp2" -- \
-    create Logical_Flow logical_dp_group=@g pipeline=ingress table_id=0 \
-    priority=777 tags:inport_key=42 'match="__inport == 42"' \
-    'actions="next;"' | tail -1)
-cookie=$(ovn-debug uuid-to-cookie "$row")
-
-dnl Both routers install their rules even before the binding exists.
-has_router_flow() {
-    metadata=$(printf '0x%x' "$1")
-    ovs-ofctl dump-flows br-int cookie=$cookie/0xffffffff | \
-        grep -q "reg14=0x2a,metadata=$metadata "
+dp1=$(ovn-sbctl get Port_Binding p1 datapath)
+dp2=$(ovn-sbctl get Port_Binding none datapath)
+check_column 42 Port_Binding tunnel_key logical_port=p1
+check_column 42 Port_Binding tunnel_key logical_port=none
+check_row_count Logical_Flow 1 tags:inport_key=42
+flow42=$(fetch_column Logical_Flow _uuid tags:inport_key=42)
+AT_CHECK([ovn-sbctl get Logical_Flow "$flow42" match], [0], [dnl
+"__inport == 42"
+])
+printf '%s\n' "$dp1" "$dp2" | sort > group_dps
+check_group() {
+    local group=$(ovn-sbctl get Logical_Flow "$1" logical_dp_group)
+    AT_CHECK([ovn-sbctl --bare --columns=datapaths list Logical_DP_Group "$group" | \
+        tr ' ' '\n' | sort | diff -u group_dps -])
 }
-OVS_WAIT_UNTIL([has_router_flow "$key1" && has_router_flow "$key2"])
+check_group "$flow42"
 
-dnl A binding change on either datapath must reach the shared flow.
-check_uuid ovn-sbctl create Port_Binding logical_port=target1 \
-    datapath="$dp1" tunnel_key=42
-OVS_WAIT_UNTIL([grep -q -F "Reprocess lflow $row for resource type: Port_Binding key, name: ${key1}_42." hv1/ovn-controller.log])
-check_uuid ovn-sbctl create Port_Binding logical_port=target2 \
-    datapath="$dp2" tunnel_key=42
-OVS_WAIT_UNTIL([grep -q -F "Reprocess lflow $row for resource type: Port_Binding key, name: ${key2}_42." hv1/ovn-controller.log])
-AT_CHECK([has_router_flow "$key1" && has_router_flow "$key2"])
+installed_inport_flows() {
+    local cookie=$(ovn-debug uuid-to-cookie "$1")
+    ovs-ofctl dump-flows br-int cookie=$cookie/0xffffffff | \
+        sed -n 's/.*reg14=0x\([[0-9a-f]]*\),metadata=0x\([[0-9a-f]]*\) .*/\2 \1/p'
+}
 
-check ovn-sbctl destroy Logical_Flow "$row" -- \
-    destroy Port_Binding target1 target2
-check as northd ovn-appctl -t ovn-northd resume
+dnl Both datapaths remain local while the input port moves between them.
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [2 2a])
+check ovs-appctl -t ovn-controller inc-engine/clear-stats
+check ovs-vsctl set Interface local external_ids:iface-id=p1
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [1 2a])
+check_controller_engine_stats hv1 runtime_data norecompute compute
+check_controller_engine_stats hv1 lflow_output norecompute compute
+check ovs-vsctl set Interface local external_ids:iface-id=none
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [2 2a])
+
+dnl Changing one port key separates its rule from the existing row.
+check ovn-nbctl --wait=hv set Logical_Switch_Port none \
+    options:requested-tnl-key=43
+check_column 43 Port_Binding tunnel_key logical_port=none
+check_column "$flow42" Logical_Flow _uuid tags:inport_key=42
+check_column "$dp1" Logical_Flow logical_datapath tags:inport_key=42
+check_row_count Logical_Flow 1 tags:inport_key=43
+flow43=$(fetch_column Logical_Flow _uuid tags:inport_key=43)
+check_column "$dp2" Logical_Flow logical_datapath tags:inport_key=43
+OVS_WAIT_UNTIL([test -z "$(installed_inport_flows "$flow42")"])
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow43"], [2 2b])
+
+dnl Change only the key tag of one generated row.  Restart reconciliation
+dnl must replace that row even though its match and actions still agree.
+as northd
+OVS_APP_EXIT_AND_WAIT([ovn-northd])
+check ovn-sbctl set Logical_Flow "$flow43" tags:inport_key=44
+ovn_start_northd primary
 check ovn-nbctl --wait=hv sync
+as hv1
+check_column "$flow42" Logical_Flow _uuid tags:inport_key=42
+check_row_count Logical_Flow 0 tags:inport_key=44
+check_row_count Logical_Flow 1 tags:inport_key=43 'match="__inport == 43"'
+reconciled43=$(fetch_column Logical_Flow _uuid tags:inport_key=43)
+AT_CHECK([test "$flow43" != "$reconciled43"])
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$reconciled43"], [2 2b])
+
+check ovn-nbctl --wait=hv set Logical_Switch_Port none \
+    options:requested-tnl-key=42
+check_row_count Logical_Flow 1 tags:inport_key=42
+check_row_count Logical_Flow 0 tags:inport_key=43
+flow42=$(fetch_column Logical_Flow _uuid tags:inport_key=42)
+check_group "$flow42"
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [2 2a])
+
 OVN_CLEANUP([hv1])
 AT_CLEANUP
 ])

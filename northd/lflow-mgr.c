@@ -38,6 +38,7 @@ static void ovn_lflow_init(struct ovn_lflow *,
                            size_t dp_bitmap_len, const struct ovn_stage *stage,
                            uint16_t priority, char *match,
                            char *actions, char *io_port,
+                           unsigned int inport_key,
                            char *ctrl_meter, char *stage_hint,
                            bool acl_ct_translation, const char *where,
                            const char *flow_desc, struct uuid sbuuid);
@@ -47,6 +48,7 @@ static struct ovn_lflow *ovn_lflow_find(const struct hmap *lflows,
                                         const char *actions,
                                         const char *ctrl_meter,
                                         bool acl_ct_translation,
+                                        unsigned int inport_key,
                                         uint32_t hash);
 static void ovn_lflow_destroy(struct lflow_table *lflow_table,
                               struct ovn_lflow *lflow);
@@ -56,7 +58,7 @@ static struct ovn_lflow *do_ovn_lflow_add(
     struct lflow_table *, size_t dp_bitmap_len, uint32_t hash,
     const struct ovn_stage *stage, uint16_t priority, const char *match,
     const char *actions, const char *io_port,
-    const char *ctrl_meter,
+    unsigned int inport_key, const char *ctrl_meter,
     const struct ovsdb_idl_row *stage_hint,
     const char *where, const char *flow_desc,
     bool acl_ct_translation);
@@ -179,6 +181,7 @@ struct ovn_lflow {
     struct dynamic_bitmap dpg_bitmap;
     const struct ovn_stage *stage;
     uint16_t priority;
+    unsigned int inport_key; /* Assigned input port key, or zero. */
     char *match;
     char *actions;
     char *io_port;
@@ -396,10 +399,16 @@ lflow_table_sync_to_sb(struct lflow_table *lflow_table,
 
         bool acl_ct_translation = smap_get_bool(&sbflow->tags,
                                                 "acl_ct_translation", false);
+        const char *port_key = smap_get(&sbflow->tags, "inport_key");
+        unsigned int inport_key;
+        if (!port_key || !str_to_uint(port_key, 10, &inport_key)) {
+            inport_key = 0;
+        }
         lflow = ovn_lflow_find(
             lflows, &stage,
             sbflow->priority, sbflow->match, sbflow->actions,
-            sbflow->controller_meter, acl_ct_translation, sbflow->hash);
+            sbflow->controller_meter, acl_ct_translation, inport_key,
+            sbflow->hash);
         if (lflow && !lflow_prune_if_no_datapaths(lflow_table, lflow)) {
             const struct ovn_synced_datapaths *datapaths;
             struct hmap *dp_groups;
@@ -844,7 +853,8 @@ lflow_table_add_lflow__(struct lflow_table *lflow_table,
                         const unsigned long *dp_bitmap, size_t dp_bitmap_len,
                         const struct ovn_stage *stage, uint16_t priority,
                         const char *match, const char *actions,
-                        const char *io_port, const char *ctrl_meter,
+                        const char *io_port, unsigned int inport_key,
+                        const char *ctrl_meter,
                         bool acl_ct_translation,
                         const struct ovsdb_idl_row *stage_hint,
                         const char *where, const char *flow_desc,
@@ -869,8 +879,8 @@ lflow_table_add_lflow__(struct lflow_table *lflow_table,
                          sdp ? sparse_array_len(&sdp->dps->dps_array)
                              : dp_bitmap_len,
                          hash, stage, priority, match, actions,
-                         io_port, ctrl_meter, stage_hint, where, flow_desc,
-                         acl_ct_translation);
+                         io_port, inport_key, ctrl_meter, stage_hint, where,
+                         flow_desc, acl_ct_translation);
 
     if (lflow_ref) {
         struct lflow_ref_node *lrn =
@@ -992,7 +1002,8 @@ lflow_table_add_lflow(struct lflow_table_add_args *args)
     lflow_table_add_lflow__(args->table, args->sdp, args->dp_bitmap,
                             args->dp_bitmap_len, args->stage, args->priority,
                             args->match, args->actions, args->io_port,
-                            args->ctrl_meter, args->acl_ct_translation,
+                            args->inport_key, args->ctrl_meter,
+                            args->acl_ct_translation,
                             args->stage_hint, args->where, args->flow_desc,
                             args->lflow_ref);
 }
@@ -1111,13 +1122,15 @@ ovn_lflow_init(struct ovn_lflow *lflow,
                const struct ovn_synced_datapath *dp,
                size_t dp_bitmap_len, const struct ovn_stage *stage,
                uint16_t priority, char *match, char *actions, char *io_port,
-               char *ctrl_meter, char *stage_hint, bool acl_ct_translation,
-               const char *where, const char *flow_desc, struct uuid sbuuid)
+               unsigned int inport_key, char *ctrl_meter, char *stage_hint,
+               bool acl_ct_translation, const char *where,
+               const char *flow_desc, struct uuid sbuuid)
 {
     dynamic_bitmap_alloc(&lflow->dpg_bitmap, dp_bitmap_len);
     lflow->dp = dp;
     lflow->stage = stage;
     lflow->priority = priority;
+    lflow->inport_key = inport_key;
     lflow->match = match;
     lflow->actions = actions;
     lflow->io_port = io_port;
@@ -1162,10 +1175,11 @@ static bool
 ovn_lflow_equal(const struct ovn_lflow *a, const struct ovn_stage *stage,
                 uint16_t priority, const char *match,
                 const char *actions, const char *ctrl_meter,
-                bool acl_ct_translation)
+                bool acl_ct_translation, unsigned int inport_key)
 {
     return (ovn_stage_equal(a->stage, stage)
             && a->priority == priority
+            && a->inport_key == inport_key
             && !strcmp(a->match, match)
             && !strcmp(a->actions, actions)
             && nullable_string_is_equal(a->ctrl_meter, ctrl_meter)
@@ -1177,12 +1191,12 @@ ovn_lflow_find(const struct hmap *lflows,
                const struct ovn_stage *stage, uint16_t priority,
                const char *match, const char *actions,
                const char *ctrl_meter, bool acl_ct_translation,
-               uint32_t hash)
+               unsigned int inport_key, uint32_t hash)
 {
     struct ovn_lflow *lflow;
     HMAP_FOR_EACH_WITH_HASH (lflow, hmap_node, hash, lflows) {
         if (ovn_lflow_equal(lflow, stage, priority, match, actions,
-                            ctrl_meter, acl_ct_translation)) {
+                            ctrl_meter, acl_ct_translation, inport_key)) {
             return lflow;
         }
     }
@@ -1220,7 +1234,8 @@ static struct ovn_lflow *
 do_ovn_lflow_add(struct lflow_table *lflow_table, size_t dp_bitmap_len,
                  uint32_t hash, const struct ovn_stage *stage,
                  uint16_t priority, const char *match, const char *actions,
-                 const char *io_port, const char *ctrl_meter,
+                 const char *io_port, unsigned int inport_key,
+                 const char *ctrl_meter,
                  const struct ovsdb_idl_row *stage_hint,
                  const char *where, const char *flow_desc,
                  bool acl_ct_translation)
@@ -1234,7 +1249,7 @@ do_ovn_lflow_add(struct lflow_table *lflow_table, size_t dp_bitmap_len,
 
     old_lflow = ovn_lflow_find(&lflow_table->entries, stage,
                                priority, match, actions, ctrl_meter,
-                               acl_ct_translation, hash);
+                               acl_ct_translation, inport_key, hash);
     if (old_lflow) {
         dynamic_bitmap_realloc(&old_lflow->dpg_bitmap, dp_bitmap_len);
         if (old_lflow->sync_state != LFLOW_STALE) {
@@ -1258,7 +1273,7 @@ do_ovn_lflow_add(struct lflow_table *lflow_table, size_t dp_bitmap_len,
      * one datapath in a group, so it could be hashed correctly. */
     ovn_lflow_init(lflow, NULL, dp_bitmap_len, stage, priority,
                    xstrdup(match), xstrdup(actions),
-                   io_port ? xstrdup(io_port) : NULL,
+                   io_port ? xstrdup(io_port) : NULL, inport_key,
                    nullable_xstrdup(ctrl_meter),
                    ovn_lflow_hint(stage_hint),
                    acl_ct_translation, where,
@@ -1322,6 +1337,10 @@ sync_lflow_to_sb(struct ovn_lflow *lflow,
             smap_add(&tags, "in_out_port", lflow->io_port);
         }
 
+        if (lflow->inport_key) {
+            smap_add_format(&tags, "inport_key", "%u", lflow->inport_key);
+        }
+
         if (lflow->acl_ct_translation) {
             smap_add(&tags, "acl_ct_translation", "true");
         }
@@ -1352,6 +1371,18 @@ sync_lflow_to_sb(struct ovn_lflow *lflow,
     } else {
         lflow->sb_uuid = sbflow->header_.uuid;
         sbrec_dp_group = sbflow->logical_dp_group;
+
+        const char *old_inport_key = smap_get(&sbflow->tags, "inport_key");
+        if (lflow->inport_key) {
+            char inport_key[16];
+            snprintf(inport_key, sizeof inport_key, "%u", lflow->inport_key);
+            if (!old_inport_key || strcmp(old_inport_key, inport_key)) {
+                sbrec_logical_flow_update_tags_setkey(sbflow, "inport_key",
+                                                     inport_key);
+            }
+        } else if (old_inport_key) {
+            sbrec_logical_flow_update_tags_delkey(sbflow, "inport_key");
+        }
 
         if (ovn_internal_version_changed) {
             const char *stage_name = smap_get_def(&sbflow->external_ids,

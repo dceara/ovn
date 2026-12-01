@@ -91,6 +91,8 @@ Post v26.09.0
      security are not mirrored anymore.
    - ovn-controller accepts the "inport_key" logical flow tag as a
      datapath-relative input port hint.
+   - ovn-northd uses assigned input port keys in switch port-security flows,
+     allowing equivalent flows to share a datapath group.
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------

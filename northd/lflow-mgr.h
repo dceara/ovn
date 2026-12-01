@@ -78,6 +78,7 @@ struct lflow_table_add_args {
     size_t dp_bitmap_len;
     const struct ovn_stage *stage;
     uint16_t priority;
+    unsigned int inport_key; /* Assigned input port key, or zero. */
     const char *match;
     const char *actions;
     const char *io_port;
@@ -104,6 +105,9 @@ void lflow_table_add_lflow(struct lflow_table_add_args *args);
  * For now, only LS pipelines should use this argument
  */
 #define WITH_IO_PORT(IO_PORT) .io_port = IO_PORT
+/* The key must identify a required input port in each datapath.
+ * Leave the name hint unset when supplying a key. */
+#define WITH_INPORT_KEY(KEY) .inport_key = (KEY)
 #define WITH_CTRL_METER(CTRL_METER) .ctrl_meter = CTRL_METER
 #define WITH_DESC(FLOW_DESC) .flow_desc = FLOW_DESC
 
