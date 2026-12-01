@@ -89,6 +89,8 @@ Post v26.09.0
      egress table, after port security.  Packets dropped by ingress port
      security are now mirrored, while packets dropped by egress port
      security are not mirrored anymore.
+   - ovn-controller accepts the "inport_key" logical flow tag as a
+     datapath-relative input port hint.
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------
