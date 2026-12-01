@@ -15326,12 +15326,13 @@ build_gateway_get_l2_hdr_size(struct ovn_port *op)
 /* All 'gateway_mtu' and 'gateway_mtu_bypass' flows should be built with this
  * function.
  */
-static void OVS_PRINTF_FORMAT(10, 11)
+static void OVS_PRINTF_FORMAT(12, 13)
 build_gateway_mtu_flow(struct lflow_table *lflows, struct ovn_port *op,
                        const struct ovn_stage *stage, uint16_t prio_low,
                        uint16_t prio_high, struct ds *match,
                        struct ds *actions, const struct ovsdb_idl_row *hint,
                        struct lflow_ref *lflow_ref,
+                       unsigned int inport_key, unsigned int outport_key,
                        const char *extra_actions_fmt, ...)
 {
     int gw_mtu = smap_get_int(&op->nbrp->options, "gateway_mtu", 0);
@@ -15348,7 +15349,8 @@ build_gateway_mtu_flow(struct lflow_table *lflows, struct ovn_port *op,
 
     ds_put_format_valist(actions, extra_actions_fmt, extra_actions_args);
     ovn_lflow_add(lflows, op->od, stage, prio_low, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(hint));
+                  ds_cstr(actions), lflow_ref, WITH_HINT(hint),
+                  WITH_INPORT_KEY(inport_key), WITH_OUTPORT_KEY(outport_key));
 
     if (gw_mtu > 0) {
         ds_clear(actions);
@@ -15365,7 +15367,9 @@ build_gateway_mtu_flow(struct lflow_table *lflows, struct ovn_port *op,
         ds_put_char(match, ')');
 
         ovn_lflow_add(lflows, op->od, stage, prio_high, ds_cstr(match),
-                      ds_cstr(actions), lflow_ref, WITH_HINT(hint));
+                      ds_cstr(actions), lflow_ref, WITH_HINT(hint),
+                      WITH_INPORT_KEY(inport_key),
+                      WITH_OUTPORT_KEY(outport_key));
     }
     va_end(extra_actions_args);
 }
@@ -15407,9 +15411,10 @@ build_adm_ctrl_flows_for_lrouter_port(
          * routers reject disabled inports through the default drop. */
         if (op->od->is_transit_router) {
             ds_clear(match);
-            ds_put_format(match, "inport == %s", op->json_key);
+            ds_put_format(match, "__inport == %"PRIu32, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ADMISSION, 60,
                           ds_cstr(match), debug_drop_action(), lflow_ref,
+                          WITH_INPORT_KEY(op->tunnel_key),
                           WITH_HINT(&op->nbrp->header_));
         }
         return;
@@ -15431,12 +15436,13 @@ build_adm_ctrl_flows_for_lrouter_port(
      * the pipeline.
      */
     ds_clear(match);
-    ds_put_format(match, "eth.mcast && inport == %s", op->json_key);
+    ds_put_format(match, "eth.mcast && __inport == %"PRIu32, op->tunnel_key);
     ds_clear(actions);
     ds_put_format(actions, REG_INPORT_ETH_ADDR " = %s; next;",
                   op->lrp_networks.ea_s);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ADMISSION, 50, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&op->nbrp->header_));
+                  ds_cstr(actions), lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
+                  WITH_HINT(&op->nbrp->header_));
 
     ds_clear(match);
     ds_put_cstr(match, "eth.dst == ");
@@ -15448,14 +15454,14 @@ build_adm_ctrl_flows_for_lrouter_port(
     } else {
         ds_put_format(match, "%s", op->lrp_networks.ea_s);
     }
-    ds_put_format(match, " && inport == %s", op->json_key);
+    ds_put_format(match, " && __inport == %"PRIu32, op->tunnel_key);
     if (consider_l3dgw_port_is_centralized(op)) {
         ds_put_format(match, " && is_chassis_resident(%s)",
                       op->cr_port->json_key);
     }
     build_gateway_mtu_flow(lflows, op, S_ROUTER_IN_ADMISSION, 50, 55,
                            match, actions, &op->nbrp->header_,
-                           lflow_ref,
+                           lflow_ref, op->tunnel_key, 0,
                            REG_INPORT_ETH_ADDR " = %s; next;",
                            op->lrp_networks.ea_s);
 }
@@ -16881,7 +16887,7 @@ create_icmp_need_frag_lflow(const struct ovn_port *op, int mtu,
                             struct lflow_ref *lflow_ref,
                             const struct ovn_stage *stage, uint16_t priority,
                             bool is_ipv6, const char *extra_match,
-                            const char *extra_action)
+                            const char *extra_action, unsigned int outport_key)
 {
     if ((is_ipv6 && !op->lrp_networks.ipv6_addrs) ||
         (!is_ipv6 && !op->lrp_networks.ipv4_addrs)) {
@@ -16908,6 +16914,8 @@ create_icmp_need_frag_lflow(const struct ovn_port *op, int mtu,
 
     ovn_lflow_add(lflows, op->od, stage, priority, ds_cstr(match),
                   ds_cstr(actions), lflow_ref, WITH_CTRL_METER(meter),
+                  WITH_INPORT_KEY(op->tunnel_key),
+                  WITH_OUTPORT_KEY(outport_key),
                   WITH_HINT(&op->nbrp->header_));
 
     ds_truncate(match, match_len);
@@ -16928,27 +16936,31 @@ build_icmperr_pkt_big_flows(struct ovn_port *op, int mtu,
                                             meter_groups);
 
     ds_clear(match);
-    ds_put_format(match, "inport == %s", op->json_key);
+    ds_put_format(match, "__inport == %"PRIu32, op->tunnel_key);
 
+    unsigned int outport_key = 0;
     if (outport) {
         ovs_assert(ct_state_match);
 
-        ds_put_format(match, " && outport == %s", outport->json_key);
+        outport_key = outport->tunnel_key;
+        ds_put_format(match, " && __outport == %u", outport_key);
 
         create_icmp_need_frag_lflow(op, mtu, actions, match, ipv4_meter,
                                     lflows, lflow_ref, stage, 160, false,
                                     ct_state_match,
-                                    "flags.icmp_snat = 1; ");
+                                    "flags.icmp_snat = 1; ", outport_key);
         create_icmp_need_frag_lflow(op, mtu, actions, match, ipv6_meter,
                                     lflows, lflow_ref, stage, 160, true,
                                     ct_state_match,
-                                    "flags.icmp_snat = 1; ");
+                                    "flags.icmp_snat = 1; ", outport_key);
     }
 
     create_icmp_need_frag_lflow(op, mtu, actions, match, ipv4_meter, lflows,
-                                lflow_ref, stage, 150, false, "", "");
+                                lflow_ref, stage, 150, false, "", "",
+                                outport_key);
     create_icmp_need_frag_lflow(op, mtu, actions, match, ipv6_meter, lflows,
-                                lflow_ref, stage, 150, true, "", "");
+                                lflow_ref, stage, 150, true, "", "",
+                                outport_key);
 }
 
 static void
@@ -16966,13 +16978,13 @@ build_check_pkt_len_flows_for_lrp(struct ovn_port *op,
     }
 
     ds_clear(match);
-    ds_put_format(match, "outport == %s", op->json_key);
+    ds_put_format(match, "__outport == %"PRIu32, op->tunnel_key);
     const char *mtu_flow_action = features->ct_state_save
                                   ? REG_CT_STATE " = ct_state_save(); next;"
                                   : "next;";
     build_gateway_mtu_flow(lflows, op, S_ROUTER_IN_CHK_PKT_LEN, 50, 55,
                            match, actions, &op->nbrp->header_, lflow_ref,
-                           "%s", mtu_flow_action);
+                           0, op->tunnel_key, "%s", mtu_flow_action);
 
     /* Ingress errors are local, but the remote-outport size check above
      * still runs before tunneling. */
@@ -16992,7 +17004,8 @@ build_check_pkt_len_flows_for_lrp(struct ovn_port *op,
     for (size_t i = 0; i < op->od->nbr->n_ports; i++) {
         struct ovn_port *rp = ovn_port_find(lr_ports,
                                             op->od->nbr->ports[i]->name);
-        if (!rp || rp == op || is_transit_router_port(rp)) {
+        if (!rp || rp->od != op->od || rp == op
+            || is_transit_router_port(rp)) {
             continue;
         }
 
@@ -17734,10 +17747,10 @@ build_lrouter_ipv4_default_ttl_expired_flows(
         ds_clear(match);
         ds_clear(actions);
         ds_put_format(match,
-                      "inport == %s && ip4 && "
+                      "__inport == %"PRIu32" && ip4 && "
                       "ip4.src == %s/%d && "
                       "ip.ttl == {0, 1} && !ip.later_frag",
-                      op->json_key,
+                      op->tunnel_key,
                       op->lrp_networks.ipv4_addrs[i].network_s,
                       op->lrp_networks.ipv4_addrs[i].plen);
         if (lrp_is_l3dgw(op)) {
@@ -17757,6 +17770,7 @@ build_lrouter_ipv4_default_ttl_expired_flows(
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 31,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_CTRL_METER(copp_meter_get(COPP_ICMP4_ERR,
                                                      op->od->nbr->copp,
                                                      meter_groups)),
@@ -17769,9 +17783,9 @@ build_lrouter_ipv4_default_ttl_expired_flows(
      * Generate ICMPv4 Time Exceeded reply using the first IPv4 address
      * of the logical router port as source address. */
     ds_put_format(match,
-                  "inport == %s && ip4 && "
+                  "__inport == %"PRIu32" && ip4 && "
                   "ip.ttl == {0, 1} && !ip.later_frag",
-                  op->json_key);
+                  op->tunnel_key);
     if (lrp_is_l3dgw(op)) {
         ds_put_format(match, " && is_chassis_resident(%s)",
                       op->cr_port->json_key);
@@ -17787,6 +17801,7 @@ build_lrouter_ipv4_default_ttl_expired_flows(
                   op->json_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 30,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_INPORT_KEY(op->tunnel_key),
                   WITH_CTRL_METER(copp_meter_get(COPP_ICMP4_ERR,
                                                  op->od->nbr->copp,
                                                  meter_groups)),
@@ -17811,10 +17826,10 @@ build_lrouter_ipv6_default_ttl_expired_flows(
         ds_clear(match);
         ds_clear(actions);
         ds_put_format(match,
-                      "inport == %s && ip6 && "
+                      "__inport == %"PRIu32" && ip6 && "
                       "ip6.src == %s/%d && "
                       "ip.ttl == {0, 1} && !ip.later_frag",
-                      op->json_key,
+                      op->tunnel_key,
                       op->lrp_networks.ipv6_addrs[i].network_s,
                       op->lrp_networks.ipv6_addrs[i].plen);
         if (lrp_is_l3dgw(op)) {
@@ -17833,6 +17848,7 @@ build_lrouter_ipv6_default_ttl_expired_flows(
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 31,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_CTRL_METER(copp_meter_get(COPP_ICMP6_ERR,
                                                      op->od->nbr->copp,
                                                      meter_groups)),
@@ -17845,9 +17861,9 @@ build_lrouter_ipv6_default_ttl_expired_flows(
      * Generate ICMPv6 Time Exceeded reply using the first IPv6 address
      * of the logical router port as source address. */
     ds_put_format(match,
-                  "inport == %s && ip6 && "
+                  "__inport == %"PRIu32" && ip6 && "
                   "ip.ttl == {0, 1} && !ip.later_frag",
-                  op->json_key);
+                  op->tunnel_key);
     if (lrp_is_l3dgw(op)) {
         ds_put_format(match, " && is_chassis_resident(%s)",
                       op->cr_port->json_key);
@@ -17863,6 +17879,7 @@ build_lrouter_ipv6_default_ttl_expired_flows(
                   op->json_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 30,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_INPORT_KEY(op->tunnel_key),
                   WITH_CTRL_METER(copp_meter_get(COPP_ICMP6_ERR,
                                                  op->od->nbr->copp,
                                                  meter_groups)),
@@ -18977,7 +18994,7 @@ build_lrouter_ingress_flow(struct lflow_table *lflows,
         build_gateway_mtu_flow(lflows, l3dgw_port,
                                S_ROUTER_IN_ADMISSION, 50, 55,
                                match, actions, &nat->header_,
-                               lflow_ref,
+                               lflow_ref, 0, 0,
                                REG_INPORT_ETH_ADDR " = %s; next;",
                                l3dgw_port->lrp_networks.ea_s);
         if (gw_mtu) {
