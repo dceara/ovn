@@ -36386,6 +36386,7 @@ ls2_ro_mac=00:00:00:01:02:f2
 ls2_ro_ip4=192.168.2.1
 ls2_ro_ip6=fd12::1
 check ovn-nbctl lrp-add lr1 ls2 $ls2_ro_mac $ls2_ro_ip4/24 $ls2_ro_ip6/64
+check ovn-nbctl set Logical_Router_Port ls2 options:requested-tnl-key=2
 check ovn-nbctl lsp-add ls2 rp-ls2 -- set Logical_Switch_Port rp-ls2 \
     type=router options:router-port=ls2 addresses=\"router\"
 
@@ -36512,7 +36513,7 @@ AT_CHECK([ovn-sbctl dump-flows |
           ovn_strip_lflows], [0], [dnl
   table=??(lr_in_admission    ), priority=50   , dnl
 match=(eth.dst == { 00:00:00:02:02:f1, 00:00:00:01:02:f2 } && dnl
-inport == "ls2"), action=(xreg0[[0..47]] = 00:00:00:01:02:f2; next;)
+__inport == 2), action=(xreg0[[0..47]] = 00:00:00:01:02:f2; next;)
 ])
 
 

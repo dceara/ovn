@@ -93,6 +93,8 @@ Post v26.09.0
      as datapath-relative input and output port hints.
    - ovn-northd uses assigned input port keys in switch port-security flows,
      allowing equivalent flows to share a datapath group.
+   - ovn-northd uses assigned port keys in router admission, MTU, and TTL
+     handling flows.
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------
