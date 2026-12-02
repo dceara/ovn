@@ -10762,15 +10762,15 @@ build_drop_arp_nd_flows_for_unbound_router_ports(struct ovn_port *op,
                 for (size_t l = 0; l < rp->lsp_addrs[k].n_ipv4_addrs; l++) {
                     ds_clear(&match);
                     ds_put_format(
-                        &match, "inport == %s && eth.src == %s"
+                        &match, "__inport == %"PRIu32" && eth.src == %s"
                         " && !is_chassis_resident(%s)"
                         " && arp.tpa == %s && arp.op == 1",
-                        port->json_key,
+                        port->tunnel_key,
                         op->lsp_addrs[i].ea_s, op->json_key,
                         rp->lsp_addrs[k].ipv4_addrs[l].addr_s);
                     ovn_lflow_add(lflows, op->od, S_SWITCH_IN_EXTERNAL_PORT,
                                   100, ds_cstr(&match), debug_drop_action(),
-                                  lflow_ref, WITH_IO_PORT(port->key),
+                                  lflow_ref, WITH_INPORT_KEY(port->tunnel_key),
                                   WITH_HINT(&op->nbsp->header_),
                                   WITH_DESC("Drop ARP for unknown "
                                             "router ports"));
@@ -10778,17 +10778,17 @@ build_drop_arp_nd_flows_for_unbound_router_ports(struct ovn_port *op,
                 for (size_t l = 0; l < rp->lsp_addrs[k].n_ipv6_addrs; l++) {
                     ds_clear(&match);
                     ds_put_format(
-                        &match, "inport == %s && eth.src == %s"
+                        &match, "__inport == %"PRIu32" && eth.src == %s"
                         " && !is_chassis_resident(%s)"
                         " && nd_ns && ip6.dst == {%s, %s} && nd.target == %s",
-                        port->json_key,
+                        port->tunnel_key,
                         op->lsp_addrs[i].ea_s, op->json_key,
                         rp->lsp_addrs[k].ipv6_addrs[l].addr_s,
                         rp->lsp_addrs[k].ipv6_addrs[l].sn_addr_s,
                         rp->lsp_addrs[k].ipv6_addrs[l].addr_s);
                     ovn_lflow_add(lflows, op->od, S_SWITCH_IN_EXTERNAL_PORT,
                                   100, ds_cstr(&match), debug_drop_action(),
-                                  lflow_ref, WITH_IO_PORT(port->key),
+                                  lflow_ref, WITH_INPORT_KEY(port->tunnel_key),
                                   WITH_HINT(&op->nbsp->header_),
                                   WITH_DESC("Drop ND for unbound router "
                                             "ports"));
@@ -10796,15 +10796,15 @@ build_drop_arp_nd_flows_for_unbound_router_ports(struct ovn_port *op,
 
                 ds_clear(&match);
                 ds_put_format(
-                    &match, "inport == %s && eth.src == %s"
+                    &match, "__inport == %"PRIu32" && eth.src == %s"
                     " && eth.dst == %s"
                     " && !is_chassis_resident(%s)",
-                    port->json_key,
+                    port->tunnel_key,
                     op->lsp_addrs[i].ea_s, rp->lsp_addrs[k].ea_s,
                     op->json_key);
                 ovn_lflow_add(lflows, op->od, S_SWITCH_IN_EXTERNAL_PORT, 100,
                               ds_cstr(&match), debug_drop_action(), lflow_ref,
-                              WITH_IO_PORT(port->key),
+                              WITH_INPORT_KEY(port->tunnel_key),
                               WITH_HINT(&op->nbsp->header_),
                               WITH_DESC("Packet does not come from a chassis "
                                         "resident"));
@@ -10987,10 +10987,10 @@ build_lswitch_from_localnet_op(struct ovn_port *op,
         return;
     }
     ds_clear(match);
-    ds_put_format(match, "inport == %s", op->json_key);
+    ds_put_format(match, "__inport == %"PRIu32, op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_SWITCH_IN_LOOKUP_FDB, 50,
                   ds_cstr(match), "flags.localnet = 1; next;",
-                  op->lflow_ref, WITH_IO_PORT(op->key),
+                  op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                   WITH_HINT(&op->nbsp->header_));
 }
 
@@ -11659,9 +11659,10 @@ build_lswitch_dns_lookup_skip_router_port(struct ovn_port *op,
         return;
     }
     ds_clear(match);
-    ds_put_format(match, "inport == %s", op->json_key);
+    ds_put_format(match, "__inport == %"PRIu32, op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_SWITCH_IN_DNS_LOOKUP, 200,
-                  ds_cstr(match), "next;", op->lflow_ref);
+                  ds_cstr(match), "next;", op->lflow_ref,
+                  WITH_INPORT_KEY(op->tunnel_key));
 }
 
 /* Table 24: External port. Drop ARP request for router ips from
