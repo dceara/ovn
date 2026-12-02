@@ -15074,13 +15074,13 @@ build_lswitch_icmp_packet_toobig_admin_flows(
             ds_put_format(match,
                           "((ip4 && icmp4.type == 3 && icmp4.code == 4) ||"
                           " (ip6 && icmp6.type == 2 && icmp6.code == 0)) &&"
-                          " eth.src == %s && outport == %s &&"
+                          " eth.src == %s && __outport == %"PRIu32" &&"
                           " !is_chassis_resident(%s) && flags.tunnel_rx == 1",
-                          op->lsp_addrs[i].ea_s, op->json_key,
+                          op->lsp_addrs[i].ea_s, op->tunnel_key,
                           op->json_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 110,
                           ds_cstr(match), "outport <-> inport; next;",
-                          op->lflow_ref);
+                          op->lflow_ref, WITH_OUTPORT_KEY(op->tunnel_key));
         }
         return;
     }
@@ -15095,11 +15095,12 @@ build_lswitch_icmp_packet_toobig_admin_flows(
         ds_put_format(match,
                       "((ip4 && icmp4.type == 3 && icmp4.code == 4) ||"
                       " (ip6 && icmp6.type == 2 && icmp6.code == 0)) && "
-                      "eth.src == %s && outport == %s && flags.tunnel_rx == 1",
-                      peer->nbrp->mac, op->json_key);
+                      "eth.src == %s && __outport == %"PRIu32
+                      " && flags.tunnel_rx == 1",
+                      peer->nbrp->mac, op->tunnel_key);
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 120,
                       ds_cstr(match), "outport <-> inport; next;",
-                      op->lflow_ref);
+                      op->lflow_ref, WITH_OUTPORT_KEY(op->tunnel_key));
     } else {
         ds_put_format(match,
                       "((ip4 && icmp4.type == 3 && icmp4.code == 4) ||"
