@@ -6454,17 +6454,20 @@ build_mirror_lflow(struct ovn_port *op,
     }
 
     if (egress) {
-        dir = "outport";
+        dir = "__outport";
         stage = S_SWITCH_OUT_MIRROR;
     } else {
-        dir = "inport";
+        dir = "__inport";
         stage = S_SWITCH_IN_MIRROR;
     }
 
     ds_put_cstr(&action, egress ? "output;" : "next;");
-    ds_put_format(&match, "%s == %s && (%s)", dir, op->json_key, rule->match);
+    ds_put_format(&match, "%s == %"PRIu32" && (%s)", dir, op->tunnel_key,
+                  rule->match);
     ovn_lflow_add(lflows, op->od, stage, priority, ds_cstr(&match),
-                  ds_cstr(&action), op->lflow_ref);
+                  ds_cstr(&action), op->lflow_ref,
+                  WITH_INPORT_KEY(egress ? 0 : op->tunnel_key),
+                  WITH_OUTPORT_KEY(egress ? op->tunnel_key : 0));
 
     ds_destroy(&match);
     ds_destroy(&action);
@@ -6481,18 +6484,20 @@ build_mirror_pass_lflow(struct ovn_port *op,
     const char *dir;
 
     if (egress) {
-        dir = "outport";
+        dir = "__outport";
         stage = S_SWITCH_OUT_MIRROR;
     } else {
-        dir = "inport";
+        dir = "__inport";
         stage = S_SWITCH_IN_MIRROR;
     }
 
     ds_put_format(&action, "mirror(%s); %s", serving_port->json_key,
                   egress ? "output;" : "next;");
-    ds_put_format(&match, "%s == %s", dir, op->json_key);
+    ds_put_format(&match, "%s == %"PRIu32, dir, op->tunnel_key);
     ovn_lflow_add(lflows, op->od, stage, OVN_LPORT_MIRROR_OFFSET,
-                  ds_cstr(&match), ds_cstr(&action), op->lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), op->lflow_ref,
+                  WITH_INPORT_KEY(egress ? 0 : op->tunnel_key),
+                  WITH_OUTPORT_KEY(egress ? op->tunnel_key : 0));
 
     ds_clear(&match);
     ds_clear(&action);
@@ -6500,10 +6505,17 @@ build_mirror_pass_lflow(struct ovn_port *op,
     /* We need to skip conntrack for all trafic directed to target port.*/
     ds_put_format(&action, "next(pipeline=egress, table=%d);",
                   ovn_stage_get_table(S_SWITCH_OUT_APPLY_PORT_SEC));
-    ds_put_format(&match,  "outport == %s", serving_port->json_key);
+    uint32_t outport_key = 0;
+    if (serving_port->od == op->od) {
+        outport_key = serving_port->tunnel_key;
+        ds_put_format(&match, "__outport == %"PRIu32, outport_key);
+    } else {
+        ds_put_format(&match, "outport == %s", serving_port->json_key);
+    }
 
     ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_PRE_ACL, UINT16_MAX,
-                  ds_cstr(&match), ds_cstr(&action), op->lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), op->lflow_ref,
+                  WITH_OUTPORT_KEY(outport_key));
 
     ds_destroy(&match);
     ds_destroy(&action);
