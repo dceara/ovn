@@ -4788,8 +4788,9 @@ AT_CHECK_UNQUOTED([ovn-sbctl get Logical_Flow "$mtu_flow" logical_datapath], \
     [0], [$dp1
 ])
 check_row_count Logical_Flow 1 logical_datapath="$dp2" \
-    tags:outport_key=23 'match="__outport == 23"'
-new_mtu_flow=$(fetch_column Logical_Flow _uuid 'match="__outport == 23"')
+    external_ids:stage-name=lr_in_chk_pkt_len tags:outport_key=23 'match="__outport == 23"'
+new_mtu_flow=$(fetch_column Logical_Flow _uuid \
+    external_ids:stage-name=lr_in_chk_pkt_len 'match="__outport == 23"')
 new_match='__inport == 12 && __outport == 23 && ip4 && reg9[[1]] && reg9[[0]] == 0'
 check_row_count Logical_Flow 1 logical_datapath="$dp2" \
     tags:inport_key=12 tags:outport_key=23 "match=\"$new_match\""
@@ -4808,11 +4809,12 @@ ovn_start_northd primary
 check ovn-nbctl --wait=hv sync
 as hv1
 check_column "$mtu_flow" Logical_Flow _uuid \
-    tags:outport_key=22 'match="__outport == 22"'
+    external_ids:stage-name=lr_in_chk_pkt_len tags:outport_key=22 'match="__outport == 22"'
 check_row_count Logical_Flow 0 tags:outport_key=24
 check_row_count Logical_Flow 1 logical_datapath="$dp2" \
-    tags:outport_key=23 'match="__outport == 23"'
-reconciled_mtu=$(fetch_column Logical_Flow _uuid 'match="__outport == 23"')
+    external_ids:stage-name=lr_in_chk_pkt_len tags:outport_key=23 'match="__outport == 23"'
+reconciled_mtu=$(fetch_column Logical_Flow _uuid \
+    external_ids:stage-name=lr_in_chk_pkt_len 'match="__outport == 23"')
 AT_CHECK([test "$new_mtu_flow" != "$reconciled_mtu"])
 OVS_WAIT_UNTIL([has_flow "$reconciled_mtu" 'reg15=23,metadata=102'])
 

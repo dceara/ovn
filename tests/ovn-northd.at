@@ -8443,10 +8443,11 @@ AT_CHECK([grep lr_in_lookup_neighbor lrflows | grep cr-DR |
   table=??(lr_in_lookup_neighbor), priority=120  , match=(__inport == "DR-S3" && (nd_na || nd_ns) && eth.mcast && !is_chassis_resident("cr-DR-S3")), action=(reg9[[2]] = 1; next;)
 ])
 # Check the flows in lr_in_gw_redirect stage
-AT_CHECK([grep lr_in_gw_redirect lrflows | grep cr-DR | ovn_strip_lflows], [0], [dnl
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "DR-S1"), action=(outport = "cr-DR-S1"; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "DR-S2"), action=(outport = "cr-DR-S2"; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "DR-S3"), action=(outport = "cr-DR-S3"; next;)
+AT_CHECK([grep lr_in_gw_redirect lrflows | grep cr-DR |
+    ovn_name_lflow_ports DR-S1 DR-S2 DR-S3 | ovn_strip_lflows], [0], [dnl
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "DR-S1"), action=(outport = "cr-DR-S1"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "DR-S2"), action=(outport = "cr-DR-S2"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "DR-S3"), action=(outport = "cr-DR-S3"; next;)
 ])
 
 OVN_CLEANUP_NORTHD
@@ -8496,8 +8497,9 @@ AT_CHECK([grep lr_in_admission lrflows | grep -E 'lrp1|__inport == 1' | ovn_stri
 ])
 
 # Check the flows in lr_in_gw_redirect stage
-AT_CHECK([grep lr_in_gw_redirect lrflows | grep lrp1 | ovn_strip_lflows], [0], [dnl
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "lrp1"), action=(outport = "cr-lrp1"; next;)
+AT_CHECK([grep lr_in_gw_redirect lrflows | grep lrp1 |
+    ovn_name_lflow_ports lrp1 | ovn_strip_lflows], [0], [dnl
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lrp1"), action=(outport = "cr-lrp1"; next;)
 ])
 
 wait_row_count Port_Binding 1 logical_port=cr-lrp1 options:always-redirect="true"
@@ -8537,8 +8539,9 @@ AT_CHECK([grep lr_in_admission lrflows | grep -E 'lrp1|__inport == 1' | ovn_stri
 ])
 
 # Check the flows in lr_in_gw_redirect stage
-AT_CHECK([grep lr_in_gw_redirect lrflows | grep lrp1 | ovn_strip_lflows], [0], [dnl
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "lrp1"), action=(outport = "cr-lrp1"; next;)
+AT_CHECK([grep lr_in_gw_redirect lrflows | grep lrp1 |
+    ovn_name_lflow_ports lrp1 | ovn_strip_lflows], [0], [dnl
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lrp1"), action=(outport = "cr-lrp1"; next;)
 ])
 
 wait_row_count Port_Binding 1 logical_port=cr-lrp1 options:always-redirect="true"
@@ -13464,11 +13467,12 @@ check ovn-nbctl --wait=sb lr-nat-add R1 dnat_and_snat 3000::c 1000::3 S0-P0 40:5
 ovn-sbctl dump-flows R1 > R1flows
 AT_CAPTURE_FILE([R1flows])
 
-AT_CHECK([grep "lr_in_gw_redirect" R1flows | sed s'/table=../table=??/' |sort], [0], [dnl
+AT_CHECK([grep "lr_in_gw_redirect" R1flows |
+    ovn_name_lflow_ports R1-PUB | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
   table=??(lr_in_gw_redirect  ), priority=100  , match=(ip4.src == 10.0.0.3 && outport == "R1-PUB" && is_chassis_resident("S0-P0")), action=(eth.src = 30:54:00:00:00:03; reg5 = 172.16.0.110; next;)
   table=??(lr_in_gw_redirect  ), priority=100  , match=(ip6.src == 1000::3 && outport == "R1-PUB" && is_chassis_resident("S0-P0")), action=(eth.src = 40:54:00:00:00:03; xxreg1 = 3000::c; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
 ])
 
 check ovn-nbctl lb-add lb_tcp4 172.16.0.100:50001 10.0.0.2:50001,10.0.0.3:50001,10.0.0.4:50001 tcp
@@ -13478,13 +13482,14 @@ check ovn-nbctl --wait=sb lr-lb-add R1 lb_tcp6
 
 ovn-sbctl dump-flows R1 > R1flows
 AT_CAPTURE_FILE([R1flows])
-AT_CHECK([grep "lr_in_gw_redirect" R1flows |sed s'/table=../table=??/' |sort], [0], [dnl
+AT_CHECK([grep "lr_in_gw_redirect" R1flows |
+    ovn_name_lflow_ports R1-PUB | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
   table=??(lr_in_gw_redirect  ), priority=100  , match=(ip4.src == 10.0.0.3 && outport == "R1-PUB" && is_chassis_resident("S0-P0")), action=(eth.src = 30:54:00:00:00:03; reg5 = 172.16.0.110; next;)
   table=??(lr_in_gw_redirect  ), priority=100  , match=(ip6.src == 1000::3 && outport == "R1-PUB" && is_chassis_resident("S0-P0")), action=(eth.src = 40:54:00:00:00:03; xxreg1 = 3000::c; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 10.0.0.2 && tcp.src == 50001) || (ip4.src == 10.0.0.3 && tcp.src == 50001) || (ip4.src == 10.0.0.4 && tcp.src == 50001)) && outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 1000::3 && tcp.src == 8080)) && outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 10.0.0.2 && tcp.src == 50001) || (ip4.src == 10.0.0.3 && tcp.src == 50001) || (ip4.src == 10.0.0.4 && tcp.src == 50001)) && __outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 1000::3 && tcp.src == 8080)) && __outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
 ])
 
 OVN_CLEANUP_NORTHD
@@ -16075,10 +16080,11 @@ AT_CHECK([grep "lr_in_arp_resolve" lr0flows | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_arp_resolve  ), priority=500  , match=(ip4.mcast || ip6.mcast), action=(next;)
 ])
 
-AT_CHECK([grep "lr_in_gw_redirect" lr0flows | ovn_strip_lflows], [0], [dnl
+AT_CHECK([grep "lr_in_gw_redirect" lr0flows |
+    ovn_name_lflow_ports lr0-public | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
   table=??(lr_in_gw_redirect  ), priority=100  , match=(ip4.src == 10.0.0.3 && outport == "lr0-public" && is_chassis_resident("sw0-port1")), action=(eth.src = 30:54:00:00:00:03; reg5 = 172.168.0.110; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "lr0-public"), action=(outport = "cr-lr0-public"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr0-public"), action=(outport = "cr-lr0-public"; next;)
 ])
 
 AT_CHECK([grep "lr_out_undnat" lr0flows | ovn_strip_lflows], [0], [dnl
@@ -16261,9 +16267,10 @@ AT_CHECK([grep "lr_in_arp_resolve" lr0flows | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_arp_resolve  ), priority=500  , match=(ip4.mcast || ip6.mcast), action=(next;)
 ])
 
-AT_CHECK([grep "lr_in_gw_redirect" lr0flows | ovn_strip_lflows], [0], [dnl
+AT_CHECK([grep "lr_in_gw_redirect" lr0flows |
+    ovn_name_lflow_ports lr0-public | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "lr0-public"), action=(outport = "cr-lr0-public"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr0-public"), action=(outport = "cr-lr0-public"; next;)
 ])
 
 AT_CHECK([grep "lr_out_undnat" lr0flows | ovn_strip_lflows], [0], [dnl
@@ -17557,7 +17564,7 @@ check_port_flows() {
         AT_CHECK([grep "$stage" lflows | grep -Eq "__inport == $port_key( |\))"], [$present])
     done
     for stage in lr_out_delivery lr_in_network_id; do
-        AT_CHECK([grep "$stage" lflows | grep -q "outport == \"$port\""], [$present])
+        AT_CHECK([grep "$stage" lflows | grep -Eq "__outport == $port_key( |\))"], [$present])
     done
     dnl Late ingress still runs locally after choosing a remote outport.
     AT_CHECK([grep lr_in_chk_pkt_len lflows | grep -Eq "__outport == $port_key( |\))"])
@@ -21294,45 +21301,46 @@ check ovn-nbctl --wait=sb sync
 ovn-sbctl dump-flows lr > lrflows
 AT_CAPTURE_FILE([lrflows])
 
-AT_CHECK([grep -E flags.network_id lrflows | ovn_strip_lflows], [0], [dnl
+AT_CHECK([grep -E flags.network_id lrflows |
+    ovn_name_lflow_ports lrp-client lrp-server | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_network_id   ), priority=105  , match=(1), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-client" && ip4 && reg0 == 1.1.1.1/24), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-client" && ip6 && xxreg0 == ff01::1/128), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 1.1.2.1/24), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 1.2.1.1/24), action=(flags.network_id = 1; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 1.2.2.1/24), action=(flags.network_id = 2; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 3.3.3.1/24), action=(flags.network_id = 3; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 4.4.4.1/24), action=(flags.network_id = 4; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 5.5.5.1/24), action=(flags.network_id = 5; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.2.1.1/24), action=(flags.network_id = 6; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.3.1.1/24), action=(flags.network_id = 7; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.4.1.1/24), action=(flags.network_id = 8; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.5.1.1/24), action=(flags.network_id = 9; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.6.1.1/24), action=(flags.network_id = 10; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.6.6.1/24), action=(flags.network_id = 11; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.7.1.1/24), action=(flags.network_id = 12; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.8.1.1/24), action=(flags.network_id = 13; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 6.9.1.1/24), action=(flags.network_id = 14; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 7.2.1.1/24), action=(flags.network_id = 15; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 7.7.7.1/24), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip4 && reg0 == 8.8.8.1/24), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::2/128), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::3/128), action=(flags.network_id = 1; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::4/128), action=(flags.network_id = 2; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::5/128), action=(flags.network_id = 3; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::6/128), action=(flags.network_id = 4; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::7/128), action=(flags.network_id = 5; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::8/128), action=(flags.network_id = 6; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::9/128), action=(flags.network_id = 7; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::a/128), action=(flags.network_id = 8; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::a1/128), action=(flags.network_id = 14; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::a2/128), action=(flags.network_id = 15; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::a3/128), action=(flags.network_id = 0; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::b/128), action=(flags.network_id = 9; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::c/128), action=(flags.network_id = 10; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::d/128), action=(flags.network_id = 11; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::e/128), action=(flags.network_id = 12; next;)
-  table=??(lr_in_network_id   ), priority=110  , match=(outport == "lrp-server" && ip6 && xxreg0 == ff01::f/128), action=(flags.network_id = 13; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-client" && ip4 && reg0 == 1.1.1.1/24), action=(flags.network_id = 0; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-client" && ip6 && xxreg0 == ff01::1/128), action=(flags.network_id = 0; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 1.1.2.1/24), action=(flags.network_id = 0; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 1.2.1.1/24), action=(flags.network_id = 1; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 1.2.2.1/24), action=(flags.network_id = 2; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 3.3.3.1/24), action=(flags.network_id = 3; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 4.4.4.1/24), action=(flags.network_id = 4; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 5.5.5.1/24), action=(flags.network_id = 5; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.2.1.1/24), action=(flags.network_id = 6; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.3.1.1/24), action=(flags.network_id = 7; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.4.1.1/24), action=(flags.network_id = 8; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.5.1.1/24), action=(flags.network_id = 9; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.6.1.1/24), action=(flags.network_id = 10; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.6.6.1/24), action=(flags.network_id = 11; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.7.1.1/24), action=(flags.network_id = 12; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.8.1.1/24), action=(flags.network_id = 13; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 6.9.1.1/24), action=(flags.network_id = 14; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 7.2.1.1/24), action=(flags.network_id = 15; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 7.7.7.1/24), action=(flags.network_id = 0; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip4 && reg0 == 8.8.8.1/24), action=(flags.network_id = 0; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::2/128), action=(flags.network_id = 0; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::3/128), action=(flags.network_id = 1; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::4/128), action=(flags.network_id = 2; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::5/128), action=(flags.network_id = 3; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::6/128), action=(flags.network_id = 4; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::7/128), action=(flags.network_id = 5; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::8/128), action=(flags.network_id = 6; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::9/128), action=(flags.network_id = 7; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::a/128), action=(flags.network_id = 8; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::a1/128), action=(flags.network_id = 14; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::a2/128), action=(flags.network_id = 15; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::a3/128), action=(flags.network_id = 0; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::b/128), action=(flags.network_id = 9; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::c/128), action=(flags.network_id = 10; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::d/128), action=(flags.network_id = 11; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::e/128), action=(flags.network_id = 12; next;)
+  table=??(lr_in_network_id   ), priority=110  , match=(__outport == "lrp-server" && ip6 && xxreg0 == ff01::f/128), action=(flags.network_id = 13; next;)
   table=??(lr_out_snat        ), priority=110  , match=(flags.force_snat_for_lb == 1 && flags.network_id == 0 && ip4 && outport == "lrp-client"), action=(ct_snat(1.1.1.1);)
   table=??(lr_out_snat        ), priority=110  , match=(flags.force_snat_for_lb == 1 && flags.network_id == 0 && ip4 && outport == "lrp-server"), action=(ct_snat(1.1.2.1);)
   table=??(lr_out_snat        ), priority=110  , match=(flags.force_snat_for_lb == 1 && flags.network_id == 0 && ip6 && outport == "lrp-client"), action=(ct_snat(ff01::1);)
@@ -24758,11 +24766,12 @@ AT_CHECK([cat lr1_lflows_before | grep lr_out_undnat | grep priority=120 | ovn_s
   table=??(lr_out_undnat      ), priority=120  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && (inport == "lr1-up" || outport == "lr1-up") && is_chassis_resident("cr-lr1-up")), action=(ct_dnat;)
 ])
 
-AT_CHECK([cat lr1_lflows_before | grep lr_in_gw_redirect | ovn_strip_lflows], [0], [dnl
+AT_CHECK([cat lr1_lflows_before | grep lr_in_gw_redirect |
+    ovn_name_lflow_ports lr1-up | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
 ])
 
 AT_CHECK([cat lr1_lflows_before | grep lr_in_dnat | grep priority=120 | ovn_strip_lflows], [0], [dnl
@@ -24811,11 +24820,12 @@ AT_CHECK([cat lr1_lflows_after | grep lr_out_undnat | grep priority=120 | ovn_st
   table=??(lr_out_undnat      ), priority=120  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && (inport == "lr1-up" || outport == "lr1-up") && is_chassis_resident("cr-lr1-up")), action=(ct_dnat;)
 ])
 
-AT_CHECK([cat lr1_lflows_after | grep lr_in_gw_redirect | ovn_strip_lflows], [0], [dnl
+AT_CHECK([cat lr1_lflows_after | grep lr_in_gw_redirect |
+    ovn_name_lflow_ports lr1-up | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && outport == "lr1-up"), action=(outport = "lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(outport = "lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
 ])
 
 AT_CHECK([cat lr1_lflows_after | grep lr_in_dnat | grep priority=120 | ovn_strip_lflows], [0], [dnl
@@ -24833,11 +24843,12 @@ AT_CHECK([cat lr1_lflows_after | grep lr_out_undnat | grep priority=120 | ovn_st
   table=??(lr_out_undnat      ), priority=120  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && (inport == "lr1-up" || outport == "lr1-up")), action=(ct_dnat;)
 ])
 
-AT_CHECK([cat lr1_lflows_after | grep lr_in_gw_redirect | ovn_strip_lflows], [0], [dnl
+AT_CHECK([cat lr1_lflows_after | grep lr_in_gw_redirect |
+    ovn_name_lflow_ports lr1-up | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && outport == "lr1-up"), action=(outport = "lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && outport == "lr1-up"), action=(outport = "lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=50   , match=(outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(outport = "lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(outport = "lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
 ])
 
 AT_CHECK([cat lr1_lflows_after | grep lr_in_dnat | grep priority=120 | ovn_strip_lflows], [0], [dnl
