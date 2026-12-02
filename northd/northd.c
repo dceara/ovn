@@ -5188,6 +5188,20 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
         }
     }
 
+    if (!sset_is_empty(&changed_port_keys)) {
+        VECTOR_FOR_EACH (&od->router_ports, op) {
+            if (op->peer && op->peer->nbrp) {
+                const char *redirect =
+                    smap_get(&op->peer->nbrp->options,
+                             "routing-protocol-redirect");
+                if (redirect && sset_contains(&changed_port_keys, redirect)) {
+                    /* The peer router port owns these switch flows. */
+                    goto fail;
+                }
+            }
+        }
+    }
+
     /* Regenerate a virtual port's responder flows when a parent is
      * created, removed, or assigned a different port key. */
     if (!sset_is_empty(&changed_port_keys)) {
@@ -16660,28 +16674,28 @@ build_lrouter_routing_protocol_redirect(
      * 'routing-protocol-redirect' LSP. As this port shares IP and MAC
      * addresses with LRP, we don't want to create duplicates.*/
     ds_clear(match);
-    ds_put_format(match, "inport == \"%s\" && arp.op == 2",
-                  redirect_port_name);
+    ds_put_format(match, "__inport == %"PRIu32" && arp.op == 2",
+                  lsp_in_peer->tunnel_key);
     ovn_lflow_add(lflows, op->peer->od, S_SWITCH_IN_CHECK_PORT_SEC, 80,
                   ds_cstr(match),
                   REGBIT_PORT_SEC_DROP " = 1; next;",
-                  lflow_ref);
+                  lflow_ref, WITH_INPORT_KEY(lsp_in_peer->tunnel_key));
 
     ds_clear(match);
-    ds_put_format(match, "inport == \"%s\" && nd_na",
-                  redirect_port_name);
+    ds_put_format(match, "__inport == %"PRIu32" && nd_na",
+                  lsp_in_peer->tunnel_key);
     ovn_lflow_add(lflows, op->peer->od, S_SWITCH_IN_CHECK_PORT_SEC, 80,
                   ds_cstr(match),
                   REGBIT_PORT_SEC_DROP " = 1; next;",
-                  lflow_ref);
+                  lflow_ref, WITH_INPORT_KEY(lsp_in_peer->tunnel_key));
 
     ds_clear(match);
-    ds_put_format(match, "inport == \"%s\" && nd_ra",
-                  redirect_port_name);
+    ds_put_format(match, "__inport == %"PRIu32" && nd_ra",
+                  lsp_in_peer->tunnel_key);
     ovn_lflow_add(lflows, op->peer->od, S_SWITCH_IN_CHECK_PORT_SEC, 80,
                   ds_cstr(match),
                   REGBIT_PORT_SEC_DROP " = 1; next;",
-                  lflow_ref);
+                  lflow_ref, WITH_INPORT_KEY(lsp_in_peer->tunnel_key));
 }
 
 /* This function adds ARP resolve flows related to a LSP. */
