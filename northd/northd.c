@@ -5206,6 +5206,15 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
         }
     }
 
+    const char *port_name;
+    SSET_FOR_EACH (port_name, &changed_port_keys) {
+        if (sset_contains(&nd->nf_ports, port_name)) {
+            /* Network function flows are owned by the switch stateful
+             * node. */
+            goto fail;
+        }
+    }
+
     /* Regenerate a virtual port's responder flows when a parent is
      * created, removed, or assigned a different port key. */
     if (!sset_is_empty(&changed_port_keys)) {
@@ -19609,15 +19618,16 @@ build_lswitch_stateful_nf(struct ovn_port *op,
                    "ct_label.acl_id = " REG_ACL_ID "; "
                    "ct_label.tun_if_id = " REG_TUN_OFPORT "; "
                 "}; next;");
-    ds_put_format(match, "outport == %s && " REGBIT_ACL_LABEL" == 0",
-                  op->json_key);
+    ds_put_format(match, "__outport == %"PRIu32" && " REGBIT_ACL_LABEL" == 0",
+                  op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_STATEFUL, 120,
-                  ds_cstr(match), ds_cstr(actions), lflow_ref);
+                  ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_OUTPORT_KEY(op->tunnel_key));
 
     ds_clear(actions);
     ds_clear(match);
-    ds_put_format(match, "outport == %s && " REGBIT_ACL_LABEL" == 1",
-                  op->json_key);
+    ds_put_format(match, "__outport == %"PRIu32" && " REGBIT_ACL_LABEL" == 1",
+                  op->tunnel_key);
     ds_put_cstr(actions,
                 "ct_commit { "
                    "ct_mark.blocked = 0; "
@@ -19629,7 +19639,8 @@ build_lswitch_stateful_nf(struct ovn_port *op,
                    "ct_label.tun_if_id = " REG_TUN_OFPORT "; "
                 "}; next;");
     ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_STATEFUL, 120,
-                  ds_cstr(match), ds_cstr(actions), lflow_ref);
+                  ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_OUTPORT_KEY(op->tunnel_key));
 }
 
 static bool
@@ -20027,15 +20038,17 @@ consider_network_function_inline(struct lflow_table *lflows,
      * we don't want the packets to be redirected again based on from-lport
      * match.
      */
-    ds_put_format(&match, "inport == %s", input_port->json_key);
+    ds_put_format(&match, "__inport == %"PRIu32, input_port->tunnel_key);
     ds_put_format(&action, REG_TUN_OFPORT" = ct_label.tun_if_id; next;");
     ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), lflow_ref,
+                  WITH_INPORT_KEY(input_port->tunnel_key));
     ds_clear(&match);
 
-    ds_put_format(&match, "inport == %s", output_port->json_key);
+    ds_put_format(&match, "__inport == %"PRIu32, output_port->tunnel_key);
     ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), lflow_ref,
+                  WITH_INPORT_KEY(output_port->tunnel_key));
     ds_clear(&match);
     ds_clear(&action);
 
@@ -20044,15 +20057,17 @@ consider_network_function_inline(struct lflow_table *lflows,
      * we don't want the packets to be redirected again based on to-lport
      * match.
      */
-    ds_put_format(&match, "outport == %s", input_port->json_key);
+    ds_put_format(&match, "__outport == %"PRIu32, input_port->tunnel_key);
     ds_put_format(&action, "next;");
     ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), lflow_ref,
+                  WITH_OUTPORT_KEY(input_port->tunnel_key));
     ds_clear(&match);
 
-    ds_put_format(&match, "outport == %s", output_port->json_key);
+    ds_put_format(&match, "__outport == %"PRIu32, output_port->tunnel_key);
     ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), lflow_ref,
+                  WITH_OUTPORT_KEY(output_port->tunnel_key));
     ds_clear(&match);
     ds_clear(&action);
 
@@ -20061,24 +20076,26 @@ consider_network_function_inline(struct lflow_table *lflows,
      * 115 in out_pre_acl to take precedence over priority-110 conntrack
      * skip flows, and calls nf_lookup_orig_inport() to identify loopback
      * packets returning on their original inport. */
-    ds_put_format(&match, "inport == %s", input_port->json_key);
+    ds_put_format(&match, "__inport == %"PRIu32, input_port->tunnel_key);
     ds_put_format(&action,
                   REGBIT_NF_LOOKUP_HIT " = nf_lookup_orig_inport(); "
                   "next(pipeline=egress, table=%d);",
                   ovn_stage_get_table(S_SWITCH_OUT_NF) + 1);
     ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_ACL, 115, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+                  ds_cstr(&action), lflow_ref,
+                  WITH_INPORT_KEY(input_port->tunnel_key));
     ds_clear(&match);
     ds_clear(&action);
 
     /* Priority 2 in out_nf (output_port): post-NF packet re-entering the
      * egress pipeline; run the lookup here so ls_out_check_port_sec drops
      * a loopback copy. */
-    ds_put_format(&match, "inport == %s", output_port->json_key);
+    ds_put_format(&match, "__inport == %"PRIu32, output_port->tunnel_key);
     ds_put_format(&action,
                   REGBIT_NF_LOOKUP_HIT " = nf_lookup_orig_inport(); next;");
     ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 2, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+                  ds_cstr(&action), lflow_ref,
+                  WITH_INPORT_KEY(output_port->tunnel_key));
     ds_clear(&match);
     ds_clear(&action);
 
@@ -20246,10 +20263,11 @@ consider_network_function_vtap(struct lflow_table *lflows,
     /* Priority 100 flow in in_network_function:
      * Drop packets coming from network-function in vtap mode.
      */
-    ds_put_format(&match, "inport == %s", input_port->json_key);
+    ds_put_format(&match, "__inport == %"PRIu32, input_port->tunnel_key);
     ds_put_format(&action, "drop;");
     ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), lflow_ref,
+                  WITH_INPORT_KEY(input_port->tunnel_key));
     ds_clear(&match);
     ds_clear(&action);
 
@@ -20258,10 +20276,11 @@ consider_network_function_vtap(struct lflow_table *lflows,
      * we don't want the packets to be mirrored again based on to-lport
      * match.
      */
-    ds_put_format(&match, "outport == %s", input_port->json_key);
+    ds_put_format(&match, "__outport == %"PRIu32, input_port->tunnel_key);
     ds_put_format(&action, "next;");
     ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
+                  ds_cstr(&match), ds_cstr(&action), lflow_ref,
+                  WITH_OUTPORT_KEY(input_port->tunnel_key));
     ds_clear(&match);
     ds_clear(&action);
 
@@ -20269,10 +20288,12 @@ consider_network_function_vtap(struct lflow_table *lflows,
      * Avoid ct for packets going to network-function port in vtap mode since
      * these packets get consumed at VNF.
      */
-    ds_put_format(&match, "ip && outport == %s", input_port->json_key);
+    ds_put_format(&match, "ip && __outport == %"PRIu32,
+                  input_port->tunnel_key);
     ds_put_format(&action, "ct_clear; next;");
     ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_ACL, 110, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+                  ds_cstr(&action), lflow_ref,
+                  WITH_OUTPORT_KEY(input_port->tunnel_key));
 
     ds_destroy(&match);
     ds_destroy(&action);
@@ -21915,6 +21936,7 @@ northd_init(struct northd_data *data)
     hmap_init(&data->lb_datapaths_map);
     hmap_init(&data->lb_group_datapaths_map);
     sset_init(&data->svc_monitor_lsps);
+    sset_init(&data->nf_ports);
     hmap_init(&data->local_svc_monitors_map);
     hmapx_init(&data->monitored_ports_map);
     init_northd_tracked_data(data);
@@ -21991,6 +22013,7 @@ northd_destroy(struct northd_data *data)
                                 &data->ls_ports, &data->lr_ports);
 
     sset_destroy(&data->svc_monitor_lsps);
+    sset_destroy(&data->nf_ports);
     hmapx_destroy(&data->monitored_ports_map);
     destroy_northd_tracked_data(data);
 }
@@ -22110,6 +22133,16 @@ ovnnb_db_run(struct northd_input *input_data,
         input_data->ic_learned_svc_monitors_map,
         &data->monitored_ports_map);
     build_lb_count_dps(&data->lb_datapaths_map);
+    const struct nbrec_network_function *nf;
+    NBREC_NETWORK_FUNCTION_TABLE_FOR_EACH (
+        nf, input_data->nbrec_network_function_table) {
+        if (nf->inport) {
+            sset_add(&data->nf_ports, nf->inport->name);
+        }
+        if (nf->outport) {
+            sset_add(&data->nf_ports, nf->outport->name);
+        }
+    }
     build_network_function_active(
         input_data->nbrec_network_function_group_table,
         &data->local_svc_monitors_map,
