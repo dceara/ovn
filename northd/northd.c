@@ -13899,14 +13899,17 @@ build_lrouter_flows_for_lb_stateless(struct lrouter_nat_lb_flows_ctx *ctx,
     /* We need to centralize the LB traffic to properly perform
      * the undnat stage.
      */
-    ds_put_format(ctx->undnat_match, ") && outport == %s", dgp->json_key);
+    ds_put_format(ctx->undnat_match, ") && __outport == %"PRIu32,
+                  dgp->tunnel_key);
     ds_clear(ctx->gw_redir_action);
     ds_put_format(ctx->gw_redir_action, "outport = %s; next;",
                   dgp->cr_port->json_key);
 
     ovn_lflow_add(ctx->lflows, od, S_ROUTER_IN_GW_REDIRECT, 200,
                   ds_cstr(ctx->undnat_match), ds_cstr(ctx->gw_redir_action),
-                  lflow_ref, WITH_HINT(&ctx->lb->nlb->header_));
+                  lflow_ref,
+                  WITH_OUTPORT_KEY(dgp->tunnel_key),
+                  WITH_HINT(&ctx->lb->nlb->header_));
     ds_truncate(ctx->undnat_match, undnat_match_len);
 
     ds_put_format(ctx->undnat_match, ") && (inport == %s || outport == %s)"
@@ -14018,14 +14021,17 @@ build_distr_lrouter_nat_flows_for_lb(struct lrouter_nat_lb_flows_ctx *ctx,
     /* We need to centralize the LB traffic to properly perform
      * the undnat stage.
      */
-    ds_put_format(ctx->undnat_match, ") && outport == %s", dgp->json_key);
+    ds_put_format(ctx->undnat_match, ") && __outport == %"PRIu32,
+                  dgp->tunnel_key);
     ds_clear(ctx->gw_redir_action);
     ds_put_format(ctx->gw_redir_action,
                   "outport = %s; next;", gw_outport);
 
     ovn_lflow_add(ctx->lflows, od, S_ROUTER_IN_GW_REDIRECT, 200,
                   ds_cstr(ctx->undnat_match), ds_cstr(ctx->gw_redir_action),
-                  lflow_ref, WITH_HINT(&ctx->lb->nlb->header_));
+                  lflow_ref,
+                  WITH_OUTPORT_KEY(dgp->tunnel_key),
+                  WITH_HINT(&ctx->lb->nlb->header_));
     ds_truncate(ctx->undnat_match, undnat_match_len);
 
     ds_put_format(ctx->undnat_match, ") && (inport == %s || outport == %s)",
@@ -17164,11 +17170,13 @@ build_gateway_redirect_flows_for_lrouter(
          * rule, then the traffic is redirected to the central
          * instance of the l3dgw_port. */
         ds_clear(match);
-        ds_put_format(match, "outport == %s", dgp->json_key);
+        ds_put_format(match, "__outport == %"PRIu32, dgp->tunnel_key);
         ds_clear(actions);
         ds_put_format(actions, "outport = %s; next;", dgp->cr_port->json_key);
         ovn_lflow_add(lflows, od, S_ROUTER_IN_GW_REDIRECT, 50, ds_cstr(match),
-                      ds_cstr(actions), lflow_ref, WITH_HINT(stage_hint));
+                      ds_cstr(actions), lflow_ref,
+                      WITH_OUTPORT_KEY(dgp->tunnel_key),
+                      WITH_HINT(stage_hint));
     }
 
     /* Packets are allowed by default. */
@@ -17347,8 +17355,8 @@ build_lrouter_network_id_flows(
             ds_clear(match);
             ds_clear(actions);
 
-            ds_put_format(match, "outport == %s && ip4 && "
-                          REG_NEXT_HOP_IPV4 " == %s/%d", op->json_key,
+            ds_put_format(match, "__outport == %"PRIu32" && ip4 && "
+                          REG_NEXT_HOP_IPV4 " == %s/%d", op->tunnel_key,
                           op->lrp_networks.ipv4_addrs[i].addr_s,
                           op->lrp_networks.ipv4_addrs[i].plen);
 
@@ -17357,7 +17365,8 @@ build_lrouter_network_id_flows(
 
             ovn_lflow_add(lflows, op->od, S_ROUTER_IN_NETWORK_ID, 110,
                           ds_cstr(match), ds_cstr(actions),
-                          lflow_ref);
+                          lflow_ref,
+                          WITH_OUTPORT_KEY(op->tunnel_key));
         }
 
         /* op->lrp_networks.ipv6_addrs will always have LLA and that will be
@@ -17381,8 +17390,8 @@ build_lrouter_network_id_flows(
             ds_clear(match);
             ds_clear(actions);
 
-            ds_put_format(match, "outport == %s && ip6 && "
-                          REG_NEXT_HOP_IPV6 " == %s/%d", op->json_key,
+            ds_put_format(match, "__outport == %"PRIu32" && ip6 && "
+                          REG_NEXT_HOP_IPV6 " == %s/%d", op->tunnel_key,
                           op->lrp_networks.ipv6_addrs[i].addr_s,
                           op->lrp_networks.ipv6_addrs[i].plen);
 
@@ -17390,7 +17399,8 @@ build_lrouter_network_id_flows(
                           network_id);
 
             ovn_lflow_add(lflows, op->od, S_ROUTER_IN_NETWORK_ID, 110,
-                          ds_cstr(match), ds_cstr(actions), lflow_ref);
+                          ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_OUTPORT_KEY(op->tunnel_key));
         }
     }
 
@@ -17444,19 +17454,22 @@ build_egress_delivery_flows_for_lrouter_port(
     if (op->od->mcast_info.rtr.relay) {
         ds_clear(match);
         ds_clear(actions);
-        ds_put_format(match, "(ip4.mcast || ip6.mcast) && outport == %s",
-                      op->json_key);
+        ds_put_format(match, "(ip4.mcast || ip6.mcast)"
+                      " && __outport == %"PRIu32,
+                      op->tunnel_key);
         ds_put_format(actions, "eth.src = %s; output;",
                       op->lrp_networks.ea_s);
         ovn_lflow_add(lflows, op->od, S_ROUTER_OUT_DELIVERY, 110,
                       ds_cstr(match), ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_OUTPORT_KEY(op->tunnel_key));
     }
 
     ds_clear(match);
-    ds_put_format(match, "outport == %s", op->json_key);
+    ds_put_format(match, "__outport == %"PRIu32, op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_OUT_DELIVERY, 100,
-                  ds_cstr(match), "output;", lflow_ref);
+                  ds_cstr(match), "output;", lflow_ref,
+                  WITH_OUTPORT_KEY(op->tunnel_key));
 }
 
 static void
