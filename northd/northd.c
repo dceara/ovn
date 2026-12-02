@@ -5046,6 +5046,7 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
     bool ls_had_only_router_ports = (!vector_is_empty(&od->router_ports)
             && (vector_len(&od->router_ports) == hmap_count(&od->ports)));
 
+    struct sset changed_port_keys = SSET_INITIALIZER(&changed_port_keys);
     struct ovs_list existing_virtual_ports;
 
     ovs_list_init(&existing_virtual_ports);
@@ -5074,6 +5075,7 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
                     goto fail;
                 }
                 add_op_to_northd_tracked_ports(&trk_lsps->created, op);
+                sset_add(&changed_port_keys, op->key);
             } else if (ls_port_has_changed(new_nbsp)) {
                 /* Existing port updated */
                 bool temp = false;
@@ -5122,6 +5124,10 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
                 }
                 add_op_to_northd_tracked_ports(&trk_lsps->updated, op);
 
+                if (old_tunnel_key != op->tunnel_key) {
+                    sset_add(&changed_port_keys, op->key);
+                }
+
                 if (old_tunnel_key != op->tunnel_key ||
                     !lsp_is_enabled(op->nbsp) ||
                     !op->has_unknown) {
@@ -5155,6 +5161,7 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
                 goto fail;
             }
             add_op_to_northd_tracked_ports(&trk_lsps->deleted, op);
+            sset_add(&changed_port_keys, op->key);
             hmap_remove(&nd->ls_ports, &op->key_node);
             hmap_remove(&od->ports, &op->dp_node);
             sbrec_port_binding_delete(op->sb);
@@ -5185,26 +5192,9 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
         }
     }
 
-    /* Update old virtual ports that have newly created or newly deleted
-     * VIF as parent port. This code handles cases where the virtual port was
-     * created before the parent port or when the parent port was recreated.
-     */
-    struct hmapx_node *hmapx_node;
-
-    struct sset created_or_deleted_ports;
-    sset_init(&created_or_deleted_ports);
-
-    HMAPX_FOR_EACH (hmapx_node, &trk_lsps->created) {
-        op = hmapx_node->data;
-        sset_add(&created_or_deleted_ports, op->nbsp->name);
-    }
-
-    HMAPX_FOR_EACH (hmapx_node, &trk_lsps->deleted) {
-        op = hmapx_node->data;
-        sset_add(&created_or_deleted_ports, op->nbsp->name);
-    }
-
-    if (!sset_is_empty(&created_or_deleted_ports)) {
+    /* Regenerate a virtual port's responder flows when a parent is
+     * created, removed, or assigned a different port key. */
+    if (!sset_is_empty(&changed_port_keys)) {
         LIST_FOR_EACH_POP (op, list, &existing_virtual_ports) {
             const char *virtual_parents =
                 smap_get_def(&op->nbsp->options, "virtual-parents", "");
@@ -5214,7 +5204,7 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
 
             for (vparent = strtok_r(tokstr, ",", &save_ptr); vparent != NULL;
                  vparent = strtok_r(NULL, ",", &save_ptr)) {
-                if (sset_find(&created_or_deleted_ports, vparent)) {
+                if (sset_contains(&changed_port_keys, vparent)) {
                     add_op_to_northd_tracked_ports(&trk_lsps->updated, op);
                     break;
                 }
@@ -5222,11 +5212,12 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
             free(tokstr);
         }
     }
-    sset_destroy(&created_or_deleted_ports);
+    sset_destroy(&changed_port_keys);
 
     return true;
 
 fail:
+    sset_destroy(&changed_port_keys);
     destroy_tracked_ovn_ports(trk_lsps);
     return false;
 }
@@ -11068,11 +11059,11 @@ build_lswitch_arp_nd_responder_known_ips(struct ovn_port *op,
 
             if (!addr_is_ipv6(virtual_ip)) {
                 ds_clear(match);
-                ds_put_format(match, "inport == \"%s\" && "
+                ds_put_format(match, "__inport == %"PRIu32" && "
                         "((arp.op == 1 && arp.spa == %s && "
                         "arp.tpa == %s) || (arp.op == 2 && "
                         "arp.spa == %s))",
-                        vparent, virtual_ip, virtual_ip,
+                        vp->tunnel_key, virtual_ip, virtual_ip,
                         virtual_ip);
             } else {
                 struct ipv6_netaddr na;
@@ -11082,11 +11073,11 @@ build_lswitch_arp_nd_responder_known_ips(struct ovn_port *op,
                           sizeof na.sn_addr_s);
 
                 ds_clear(match);
-                ds_put_format(match, "inport == \"%s\" && "
+                ds_put_format(match, "__inport == %"PRIu32" && "
                         "((nd_ns && ip6.dst == {%s, %s} && "
                         "nd.target == %s) ||"
                         "(nd_na && nd.target == %s))",
-                        vparent,
+                        vp->tunnel_key,
                         virtual_ip,
                         na.sn_addr_s,
                         virtual_ip,
@@ -11100,7 +11091,7 @@ build_lswitch_arp_nd_responder_known_ips(struct ovn_port *op,
                 op->json_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_ARP_ND_RSP, 100,
                           ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                          WITH_IO_PORT(vparent),
+                          WITH_INPORT_KEY(vp->tunnel_key),
                           WITH_HINT(&vp->nbsp->header_));
         }
 
@@ -11188,10 +11179,11 @@ build_lswitch_arp_nd_responder_known_ips(struct ovn_port *op,
                  * network is not working as configured, so dropping the
                  * request would frustrate that intent.) */
                 ds_truncate(match, match_arp_len);
-                ds_put_format(match, " && inport == %s", op->json_key);
+                ds_put_format(match, " && __inport == %"PRIu32,
+                              op->tunnel_key);
                 ovn_lflow_add(lflows, op->od, S_SWITCH_IN_ARP_ND_RSP, 100,
                               ds_cstr(match), "next;", op->lflow_ref,
-                              WITH_IO_PORT(op->key),
+                              WITH_INPORT_KEY(op->tunnel_key),
                               WITH_HINT(&op->nbsp->header_));
             }
 
@@ -11256,10 +11248,11 @@ build_lswitch_arp_nd_responder_known_ips(struct ovn_port *op,
                 /* Do not reply to a solicitation from the port that owns
                  * the address (otherwise DAD detection will fail). */
                 ds_truncate(match, match_nd_len);
-                ds_put_format(match, " && inport == %s", op->json_key);
+                ds_put_format(match, " && __inport == %"PRIu32,
+                              op->tunnel_key);
                 ovn_lflow_add(lflows, op->od, S_SWITCH_IN_ARP_ND_RSP, 100,
                               ds_cstr(match), "next;", op->lflow_ref,
-                              WITH_IO_PORT(op->key),
+                              WITH_INPORT_KEY(op->tunnel_key),
                               WITH_HINT(&op->nbsp->header_));
             }
         }
