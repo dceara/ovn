@@ -7224,52 +7224,39 @@ build_empty_lb_event_flow(struct ovn_lb_vip *lb_vip,
 }
 
 static void
-build_interconn_mcast_snoop_flows(struct ovn_datapath *od,
-                                  const struct shash *meter_groups,
-                                  struct lflow_table *lflows,
-                                  struct lflow_ref *lflow_ref)
+build_interconn_mcast_snoop_flows(const struct ovn_port *op,
+                                const struct shash *meter_groups,
+                                struct lflow_table *lflows)
 {
-    struct mcast_switch_info *mcast_sw_info = &od->mcast_info.sw;
-    if (!mcast_sw_info->enabled
-        || !smap_get(&od->nbs->other_config, "interconn-ts")) {
+    const struct ovn_datapath *od = op->od;
+    if (!lsp_is_remote(op->nbsp) || !od->mcast_info.sw.enabled ||
+        !smap_get(&od->nbs->other_config, "interconn-ts")) {
         return;
     }
 
-    struct ovn_port *op;
+    const char *meter = copp_meter_get(COPP_IGMP, od->nbs->copp, meter_groups);
 
-    HMAP_FOR_EACH (op, dp_node, &od->ports) {
-        if (!lsp_is_remote(op->nbsp)) {
-            continue;
-        }
-        /* Punt IGMP traffic to controller. */
-        char *match = xasprintf("inport == %s && igmp && "
-                                "flags.igmp_loopback == 0", op->json_key);
-        ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_LB, 120, match,
-                      "clone { igmp; }; next;", lflow_ref,
-                      WITH_CTRL_METER(copp_meter_get(COPP_IGMP,
-                                                     od->nbs->copp,
-                                                     meter_groups)));
-        free(match);
+    /* Punt IGMP traffic crossing availability zones to the controller. */
+    char *match = xasprintf("__inport == %"PRIu32" && igmp && "
+                           "flags.igmp_loopback == 0", op->tunnel_key);
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_LB, 120, match,
+                  "clone { igmp; }; next;", op->lflow_ref,
+                  WITH_INPORT_KEY(op->tunnel_key), WITH_CTRL_METER(meter));
+    free(match);
 
-        /* Punt MLD traffic to controller. */
-        match = xasprintf("inport == %s && (mldv1 || mldv2) && "
-                          "flags.igmp_loopback == 0", op->json_key);
-        ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_LB, 120, match,
-                      "clone { igmp; }; next;", lflow_ref,
-                      WITH_CTRL_METER(copp_meter_get(COPP_IGMP,
-                                                     od->nbs->copp,
-                                                     meter_groups)));
-        free(match);
-    }
+    /* Do the same for MLD traffic. */
+    match = xasprintf("__inport == %"PRIu32" && (mldv1 || mldv2) && "
+                      "flags.igmp_loopback == 0", op->tunnel_key);
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_LB, 120, match,
+                  "clone { igmp; }; next;", op->lflow_ref,
+                  WITH_INPORT_KEY(op->tunnel_key), WITH_CTRL_METER(meter));
+    free(match);
 }
 
 static void
-build_pre_lb(struct ovn_datapath *od, const struct shash *meter_groups,
-             struct lflow_table *lflows, struct lflow_ref *lflow_ref)
+build_pre_lb(struct ovn_datapath *od, struct lflow_table *lflows,
+             struct lflow_ref *lflow_ref)
 {
-    /* Handle IGMP/MLD packets crossing AZs. */
-    build_interconn_mcast_snoop_flows(od, meter_groups, lflows, lflow_ref);
-
     /* Do not send multicast packets to conntrack */
     ovn_lflow_add(lflows, od, S_SWITCH_IN_PRE_LB, 110, "eth.mcast", "next;",
                   lflow_ref);
@@ -10880,12 +10867,11 @@ static void
 build_lswitch_lflows_pre_acl_and_acl(
     struct ovn_datapath *od,
     struct lflow_table *lflows,
-    const struct shash *meter_groups,
     struct lflow_ref *lflow_ref)
 {
     ovs_assert(od->nbs);
     build_pre_acls(od, lflows, lflow_ref);
-    build_pre_lb(od, meter_groups, lflows, lflow_ref);
+    build_pre_lb(od, lflows, lflow_ref);
     build_pre_stateful(od, lflows, lflow_ref);
     build_qos(od, lflows, lflow_ref);
     build_stateful(od, lflows, lflow_ref);
@@ -20808,8 +20794,7 @@ build_lswitch_and_lrouter_iterate_by_ls(struct ovn_datapath *od,
 {
     ovs_assert(od->nbs);
     build_mirror_default_lflow(od, lsi->lflows);
-    build_lswitch_lflows_pre_acl_and_acl(od, lsi->lflows,
-                                         lsi->meter_groups, NULL);
+    build_lswitch_lflows_pre_acl_and_acl(od, lsi->lflows, NULL);
     build_network_function(od, lsi->lflows, lsi->ls_port_groups, NULL);
     build_fwd_group_lflows(od, lsi->lflows, NULL);
     build_lswitch_lflows_admission_control(od, lsi->lflows, NULL);
@@ -20912,6 +20897,7 @@ build_lswitch_and_lrouter_iterate_by_lsp(struct ovn_port *op,
     build_mirror_lflows(op, ls_ports, lflows);
     build_lswitch_port_sec_op(op, lflows, actions, match);
     build_lswitch_learn_fdb_op(op, lflows, actions, match);
+    build_interconn_mcast_snoop_flows(op, meter_groups, lflows);
     build_lswitch_from_localnet_op(op, lflows, match);
     build_lswitch_arp_nd_responder_known_ips(op, lflows, ls_ports,
                                              meter_groups, actions, match);
