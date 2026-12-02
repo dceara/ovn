@@ -5681,13 +5681,14 @@ check_stateful_flows() {
     ovn-sbctl dump-flows sw0 > sw0flows
     AT_CAPTURE_FILE([sw0flows])
 
-    AT_CHECK([grep "ls_in_pre_lb" sw0flows | ovn_strip_lflows], [0], [dnl
+    AT_CHECK([grep "ls_in_pre_lb" sw0flows |
+    ovn_name_lflow_ports sw0-lr0 | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_pre_lb       ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_pre_lb       ), priority=100  , match=(ip), action=(reg0[[2]] = 1; next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(((ip4 && icmp4.type == 3 && icmp4.code == 4) ||(ip6 && icmp6.type == 2 && icmp6.code == 0)) && flags.tunnel_rx == 1), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(eth.dst == $svc_monitor_mac), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(eth.mcast), action=(next;)
-  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && inport == "sw0-lr0"), action=(next;)
+  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && __inport == "sw0-lr0"), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(reg0[[16]] == 1), action=(next;)
 ])
@@ -5725,12 +5726,13 @@ check_stateful_flows() {
   table=??(ls_in_stateful     ), priority=110  , match=(reg0[[1]] == 1 && reg0[[13]] == 1 && reg8[[21]] == 1), action=(ct_commit { ct_mark.blocked = 0; ct_mark.allow_established = reg0[[20]]; ct_mark.obs_stage = reg8[[19..20]]; ct_mark.obs_collector_id = reg8[[8..15]]; ct_label.obs_point_id = reg9; ct_label.acl_id = reg2[[16..31]]; ct_label.nf = 1; ct_label.nf_id = reg0[[22..29]]; }; next;)
 ])
 
-    AT_CHECK_UNQUOTED([grep "ls_out_pre_lb" sw0flows | ovn_strip_lflows], [0], [dnl
+    AT_CHECK_UNQUOTED([grep "ls_out_pre_lb" sw0flows |
+    ovn_name_lflow_ports sw0-lr0 | ovn_strip_lflows], [0], [dnl
   table=??(ls_out_pre_lb      ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_pre_lb      ), priority=100  , match=(ip), action=(reg0[[2]] = 1; next;)
   table=??(ls_out_pre_lb      ), priority=110  , match=(eth.mcast), action=(next;)
   table=??(ls_out_pre_lb      ), priority=110  , match=(eth.src == \$svc_monitor_mac), action=(next;)
-  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw0-lr0"), action=($action)
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && __outport == "sw0-lr0"), action=($action)
   table=??(ls_out_pre_lb      ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2), action=(next;)
   table=??(ls_out_pre_lb      ), priority=110  , match=(reg0[[16]] == 1), action=(next;)
 ])
@@ -5792,12 +5794,13 @@ check ovn-nbctl --wait=sb sync
 ovn-sbctl dump-flows sw0 > sw0flows
 AT_CAPTURE_FILE([sw0flows])
 
-AT_CHECK([grep "ls_in_pre_lb" sw0flows | ovn_strip_lflows], [0], [dnl
+AT_CHECK([grep "ls_in_pre_lb" sw0flows |
+    ovn_name_lflow_ports sw0-lr0 | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_pre_lb       ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(((ip4 && icmp4.type == 3 && icmp4.code == 4) ||(ip6 && icmp6.type == 2 && icmp6.code == 0)) && flags.tunnel_rx == 1), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(eth.dst == $svc_monitor_mac), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(eth.mcast), action=(next;)
-  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && inport == "sw0-lr0"), action=(next;)
+  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && __inport == "sw0-lr0"), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2), action=(next;)
   table=??(ls_in_pre_lb       ), priority=110  , match=(reg0[[16]] == 1), action=(next;)
 ])
@@ -5821,11 +5824,12 @@ AT_CHECK([grep "ls_in_stateful" sw0flows | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_stateful     ), priority=110  , match=(reg0[[1]] == 1 && reg0[[13]] == 1 && reg8[[21]] == 1), action=(ct_commit { ct_mark.blocked = 0; ct_mark.allow_established = reg0[[20]]; ct_mark.obs_stage = reg8[[19..20]]; ct_mark.obs_collector_id = reg8[[8..15]]; ct_label.obs_point_id = reg9; ct_label.acl_id = reg2[[16..31]]; ct_label.nf = 1; ct_label.nf_id = reg0[[22..29]]; }; next;)
 ])
 
-AT_CHECK([grep "ls_out_pre_lb" sw0flows | ovn_strip_lflows], [0], [dnl
+AT_CHECK([grep "ls_out_pre_lb" sw0flows |
+    ovn_name_lflow_ports sw0-lr0 | ovn_strip_lflows], [0], [dnl
   table=??(ls_out_pre_lb      ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_pre_lb      ), priority=110  , match=(eth.mcast), action=(next;)
   table=??(ls_out_pre_lb      ), priority=110  , match=(eth.src == $svc_monitor_mac), action=(next;)
-  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw0-lr0"), action=(next;)
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && __outport == "sw0-lr0"), action=(next;)
   table=??(ls_out_pre_lb      ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2), action=(next;)
   table=??(ls_out_pre_lb      ), priority=110  , match=(reg0[[16]] == 1), action=(next;)
 ])
@@ -12748,15 +12752,20 @@ check ovn-nbctl --wait=sb sync
 # ports
 
 
+localnet_pre_lb_flows() {
+    ovn-sbctl lflow-list sw | grep "$1" | grep priority=110 |
+        ovn_name_lflow_ports sw-ln | grep sw-ln | ovn_strip_lflows
+}
+
 # First, ensure that conntrack is skipped for the localnet port since there
 # isn't a load balancer configured.
 
-AT_CHECK([ovn-sbctl lflow-list sw | grep ls_in_pre_lb | grep priority=110 | grep sw-ln | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && inport == "sw-ln"), action=(next;)
+AT_CHECK([localnet_pre_lb_flows ls_in_pre_lb], [0], [dnl
+  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && __inport == "sw-ln"), action=(next;)
 ])
 
-AT_CHECK([ovn-sbctl lflow-list sw | grep ls_out_pre_lb | grep priority=110 | grep sw-ln | ovn_strip_lflows], [0], [dnl
-  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
+AT_CHECK([localnet_pre_lb_flows ls_out_pre_lb], [0], [dnl
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && __outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
 ])
 
 # Now add a load balancer and ensure that we no longer are skipping conntrack
@@ -12766,10 +12775,10 @@ check ovn-nbctl lb-add lb 10.0.0.1:80 10.0.0.100:8080 tcp
 check ovn-nbctl ls-lb-add sw lb
 check ovn-nbctl --wait=sb sync
 
-AT_CHECK([ovn-sbctl lflow-list sw | grep ls_in_pre_lb | grep priority=110 | grep sw-ln | ovn_strip_lflows], [0], [dnl
+AT_CHECK([localnet_pre_lb_flows ls_in_pre_lb], [0], [dnl
 ])
 
-AT_CHECK([ovn-sbctl lflow-list sw | grep ls_out_pre_lb | grep priority=110 | grep sw-ln | ovn_strip_lflows], [0], [dnl
+AT_CHECK([localnet_pre_lb_flows ls_out_pre_lb], [0], [dnl
 ])
 
 # And ensure that removing the load balancer from the switch results in skipping
@@ -12777,12 +12786,12 @@ AT_CHECK([ovn-sbctl lflow-list sw | grep ls_out_pre_lb | grep priority=110 | gre
 check ovn-nbctl ls-lb-del sw lb
 check ovn-nbctl --wait=sb sync
 
-AT_CHECK([ovn-sbctl lflow-list sw | grep ls_in_pre_lb | grep priority=110 | grep sw-ln | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && inport == "sw-ln"), action=(next;)
+AT_CHECK([localnet_pre_lb_flows ls_in_pre_lb], [0], [dnl
+  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && __inport == "sw-ln"), action=(next;)
 ])
 
-AT_CHECK([ovn-sbctl lflow-list sw | grep ls_out_pre_lb | grep priority=110 | grep sw-ln | ovn_strip_lflows], [0], [dnl
-  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
+AT_CHECK([localnet_pre_lb_flows ls_out_pre_lb], [0], [dnl
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && __outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
 ])
 
 OVN_CLEANUP_NORTHD
@@ -14238,19 +14247,20 @@ check ovn-nbctl acl-add pg_dgw from-lport 1002 "inport == @pg_dgw && ip4" allow-
 check ovn-nbctl acl-add pg_dgw to-lport 1003 "outport == @pg_dgw && ip4" allow-related
 
 # Check skip conntrack option with 'enable_router_port_acl' default (false)
-AT_CHECK([ovn-sbctl dump-flows S1 | grep pre_acl | ovn_strip_lflows], [0], [dnl
+AT_CHECK([ovn-sbctl dump-flows S1 | grep pre_acl |
+    ovn_name_lflow_ports S1-R1 | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_pre_acl      ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_pre_acl      ), priority=100  , match=(ip), action=(reg0[[0]] = 1; next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(((ip4 && icmp4.type == 3 && icmp4.code == 4) || (ip6 && icmp6.type == 2 && icmp6.code == 0)) && flags.tunnel_rx == 1), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(eth.dst == $svc_monitor_mac), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(eth.mcast), action=(next;)
-  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && inport == "S1-R1"), action=(next;)
+  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && __inport == "S1-R1"), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2 || (udp && udp.src == 546 && udp.dst == 547)), action=(next;)
   table=??(ls_out_pre_acl     ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_pre_acl     ), priority=100  , match=(ip), action=(reg0[[0]] = 1; next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.mcast), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == $svc_monitor_mac), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "S1-R1"), action=(next;)
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && __outport == "S1-R1"), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2 || (udp && udp.src == 546 && udp.dst == 547)), action=(next;)
 ])
 
@@ -14285,19 +14295,20 @@ ct_next(ct_state=est|trk) {
 
 # Disable 'enable_router_port_acl' and check the flows
 check ovn-nbctl --wait=sb lsp-set-options S1-R1 router-port=R1-S1 enable_router_port_acl=false
-AT_CHECK([ovn-sbctl dump-flows S1 | grep pre_acl | ovn_strip_lflows], [0], [dnl
+AT_CHECK([ovn-sbctl dump-flows S1 | grep pre_acl |
+    ovn_name_lflow_ports S1-R1 | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_pre_acl      ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_pre_acl      ), priority=100  , match=(ip), action=(reg0[[0]] = 1; next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(((ip4 && icmp4.type == 3 && icmp4.code == 4) || (ip6 && icmp6.type == 2 && icmp6.code == 0)) && flags.tunnel_rx == 1), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(eth.dst == $svc_monitor_mac), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(eth.mcast), action=(next;)
-  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && inport == "S1-R1"), action=(next;)
+  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && __inport == "S1-R1"), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2 || (udp && udp.src == 546 && udp.dst == 547)), action=(next;)
   table=??(ls_out_pre_acl     ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_pre_acl     ), priority=100  , match=(ip), action=(reg0[[0]] = 1; next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.mcast), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == $svc_monitor_mac), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "S1-R1"), action=(next;)
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && __outport == "S1-R1"), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2 || (udp && udp.src == 546 && udp.dst == 547)), action=(next;)
 ])
 
@@ -14318,19 +14329,20 @@ AT_CHECK([ovn-sbctl dump-flows S1 | grep pre_acl | ovn_strip_lflows], [0], [dnl
 ])
 
 check ovn-nbctl --wait=sb lsp-set-options S1-R1 router-port=R1-S1
-AT_CHECK([ovn-sbctl dump-flows S1 | grep pre_acl | ovn_strip_lflows], [0], [dnl
+AT_CHECK([ovn-sbctl dump-flows S1 | grep pre_acl |
+    ovn_name_lflow_ports S1-R1 | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_pre_acl      ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_pre_acl      ), priority=100  , match=(ip), action=(reg0[[0]] = 1; next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(((ip4 && icmp4.type == 3 && icmp4.code == 4) || (ip6 && icmp6.type == 2 && icmp6.code == 0)) && flags.tunnel_rx == 1), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(eth.dst == $svc_monitor_mac), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(eth.mcast), action=(next;)
-  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && inport == "S1-R1"), action=(next;)
+  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && __inport == "S1-R1"), action=(next;)
   table=??(ls_in_pre_acl      ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2 || (udp && udp.src == 546 && udp.dst == 547)), action=(next;)
   table=??(ls_out_pre_acl     ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_pre_acl     ), priority=100  , match=(ip), action=(reg0[[0]] = 1; next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.mcast), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == $svc_monitor_mac), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "S1-R1"), action=(next;)
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && __outport == "S1-R1"), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(nd || nd_rs || nd_ra || mldv1 || mldv2 || (udp && udp.src == 546 && udp.dst == 547)), action=(next;)
 ])
 
@@ -23380,14 +23392,16 @@ ovn-sbctl dump-flows sw > lflows
 dnl Localnet port: egress pre_acl/pre_lb must use ct_clear even when a
 dnl stateful ACL is configured, so that ingress-zone ct_state does not
 dnl leak into egress ACL evaluation.
-AT_CHECK([grep 'pre_acl' lflows | grep '"sw-ln"' | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && inport == "sw-ln"), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
+AT_CHECK([grep 'pre_acl' lflows | ovn_name_lflow_ports sw-ln |
+    grep '"sw-ln"' | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && __inport == "sw-ln"), action=(next;)
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && __outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
 ])
 
-AT_CHECK([grep 'pre_lb' lflows | grep '"sw-ln"' | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && inport == "sw-ln"), action=(next;)
-  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
+AT_CHECK([grep 'pre_lb' lflows | ovn_name_lflow_ports sw-ln |
+    grep '"sw-ln"' | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && __inport == "sw-ln"), action=(next;)
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && __outport == "sw-ln"), action=(flags.pkt_sampled = 0; ct_clear; next;)
 ])
 
 dnl Regular VIF must not get a priority-110 skip flow in pre_acl/pre_lb;
@@ -24808,7 +24822,7 @@ check ovn-nbctl --wait=sb sync
 AT_CHECK([ovn-sbctl dump-flows ls1 > ls1flows])
 AT_CAPTURE_FILE([ls1flows])
 
-AT_CHECK([ovn_name_lflow_ports ls1-to-spine < ls1flows |
+AT_CHECK([ovn_name_lflow_ports ls1-to-spine  < ls1flows |
     grep "ls1-to-spine" | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_lookup_fdb   ), priority=100  , match=(__inport == "ls1-to-spine"), action=(reg0[[11]] = lookup_fdb(inport, eth.src); next;)
   table=??(ls_in_lookup_fdb   ), priority=110  , match=(__inport == "ls1-to-spine" && arp), action=(reg0[[11]] = lookup_fdb(inport, eth.src); reg0[[22]] = lookup_fdb(inport, arp.sha); next;)
@@ -24817,8 +24831,8 @@ AT_CHECK([ovn_name_lflow_ports ls1-to-spine < ls1flows |
   table=??(ls_in_lookup_fdb   ), priority=120  , match=(__inport == "ls1-to-spine" && arp.sha == 00:00:00:00:00:00), action=(reg0[[11]] = lookup_fdb(inport, eth.src); reg0[[22]] = 1; next;)
   table=??(ls_in_lookup_fdb   ), priority=120  , match=(__inport == "ls1-to-spine" && nd.sll == 00:00:00:00:00:00), action=(reg0[[11]] = lookup_fdb(inport, eth.src); reg0[[22]] = 1; next;)
   table=??(ls_in_lookup_fdb   ), priority=120  , match=(__inport == "ls1-to-spine" && nd.tll == 00:00:00:00:00:00), action=(reg0[[11]] = lookup_fdb(inport, eth.src); reg0[[22]] = 1; next;)
-  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && inport == "ls1-to-spine"), action=(next;)
-  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && inport == "ls1-to-spine"), action=(next;)
+  table=??(ls_in_pre_acl      ), priority=110  , match=(ip && __inport == "ls1-to-spine"), action=(next;)
+  table=??(ls_in_pre_lb       ), priority=110  , match=(ip && __inport == "ls1-to-spine"), action=(next;)
   table=??(ls_in_put_fdb      ), priority=100  , match=(__inport == "ls1-to-spine" && reg0[[11]] == 0), action=(put_fdb(inport, eth.src); next;)
   table=??(ls_in_put_fdb      ), priority=110  , match=(__inport == "ls1-to-spine" && arp && (reg0[[11]] == 0 || reg0[[22]] == 0)), action=(put_fdb(inport, eth.src); put_fdb(inport, arp.sha); next;)
   table=??(ls_in_put_fdb      ), priority=110  , match=(__inport == "ls1-to-spine" && nd_na && (reg0[[11]] == 0 || reg0[[22]] == 0)), action=(put_fdb(inport, eth.src); put_fdb(inport, nd.tll); next;)
@@ -24826,8 +24840,8 @@ AT_CHECK([ovn_name_lflow_ports ls1-to-spine < ls1flows |
   table=??(ls_in_put_fdb      ), priority=120  , match=(__inport == "ls1-to-spine" && arp.sha == 00:00:00:00:00:00 && reg0[[11]] == 0), action=(put_fdb(inport, eth.src); next;)
   table=??(ls_in_put_fdb      ), priority=120  , match=(__inport == "ls1-to-spine" && nd.sll == 00:00:00:00:00:00 && reg0[[11]] == 0), action=(put_fdb(inport, eth.src); next;)
   table=??(ls_in_put_fdb      ), priority=120  , match=(__inport == "ls1-to-spine" && nd.tll == 00:00:00:00:00:00 && reg0[[11]] == 0), action=(put_fdb(inport, eth.src); next;)
-  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && outport == "ls1-to-spine"), action=(next;)
-  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && outport == "ls1-to-spine"), action=(next;)
+  table=??(ls_out_pre_acl     ), priority=110  , match=(ip && __outport == "ls1-to-spine"), action=(next;)
+  table=??(ls_out_pre_lb      ), priority=110  , match=(ip && __outport == "ls1-to-spine"), action=(next;)
 ])
 
 OVN_CLEANUP_NORTHD

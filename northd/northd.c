@@ -6963,14 +6963,16 @@ skip_port_from_conntrack(const struct ovn_datapath *od, struct ovn_port *op,
         ? "next;"
         : "flags.pkt_sampled = 0; ct_clear; next;";
 
-    char *ingress_match = xasprintf("ip && inport == %s", op->json_key);
-    char *egress_match = xasprintf("ip && outport == %s", op->json_key);
+    char *ingress_match = xasprintf("ip && __inport == %"PRIu32,
+                                   op->tunnel_key);
+    char *egress_match = xasprintf("ip && __outport == %"PRIu32,
+                                  op->tunnel_key);
 
     ovn_lflow_add(lflows, od, in_stage, priority, ingress_match,
-                  ingress_action, lflow_ref, WITH_IO_PORT(op->key),
+                  ingress_action, lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                   WITH_HINT(&op->nbsp->header_));
     ovn_lflow_add(lflows, od, out_stage, priority, egress_match, egress_action,
-                  lflow_ref, WITH_IO_PORT(op->key),
+                  lflow_ref, WITH_OUTPORT_KEY(op->tunnel_key),
                   WITH_HINT(&op->nbsp->header_));
 
     free(ingress_match);
