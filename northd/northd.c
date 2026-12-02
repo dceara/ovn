@@ -12626,12 +12626,13 @@ build_route_table_lflow(struct ovn_port *op, struct lflow_table *lflows,
         return;
     }
 
-    ds_put_format(&match, "inport == %s", op->json_key);
+    ds_put_format(&match, "__inport == %"PRIu32, op->tunnel_key);
     ds_put_format(&actions, "%s = %d; next;",
                   REG_ROUTE_TABLE_ID, rtb_id);
 
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_ROUTING_PRE, 100,
-                  ds_cstr(&match), ds_cstr(&actions), lflow_ref);
+                  ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                  WITH_INPORT_KEY(op->tunnel_key));
 
     ds_destroy(&match);
     ds_destroy(&actions);
@@ -13207,14 +13208,16 @@ add_ecmp_symmetric_reply_flows(struct lflow_table *lflows,
     /* If symmetric ECMP replies are enabled, then packets that arrive over
      * an ECMP route need to go through conntrack.
      */
-    ds_put_format(&match, "inport == %s && ip%s.%s == %s",
-                  out_port->json_key,
+    ds_put_format(&match, "__inport == %"PRIu32" && ip%s.%s == %s",
+                  out_port->tunnel_key,
                   IN6_IS_ADDR_V4MAPPED(&route->prefix) ? "4" : "6",
                   route->is_src_route ? "dst" : "src",
                   cidr);
     free(cidr);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_DEFRAG, 100, ds_cstr(&match),
-                  "ct_next;", lflow_ref, WITH_HINT(route->source_hint));
+                  "ct_next;", lflow_ref,
+                  WITH_INPORT_KEY(out_port->tunnel_key),
+                  WITH_HINT(route->source_hint));
 
     /* And packets that go out over an ECMP route need conntrack */
     ovn_lflow_add(lflows, od, S_ROUTER_IN_DEFRAG, 100, ds_cstr(route_match),
@@ -13233,7 +13236,9 @@ add_ecmp_symmetric_reply_flows(struct lflow_table *lflows,
             "next;",
             out_port->sb->tunnel_key);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_ECMP_STATEFUL, 100, ds_cstr(&match),
-                  ds_cstr(&actions), lflow_ref, WITH_HINT(route->source_hint));
+                  ds_cstr(&actions), lflow_ref,
+                  WITH_INPORT_KEY(out_port->tunnel_key),
+                  WITH_HINT(route->source_hint));
 
     /* Bypass ECMP selection if we already have ct_label information
      * for where to route the packet.
@@ -13460,7 +13465,8 @@ add_route(struct lflow_table *lflows, const struct ovn_datapath *od,
     }
 
     if (op_inport) {
-        ds_put_format(&match, "inport == %s && ", op_inport->json_key);
+        ds_put_format(&match, "__inport == %"PRIu32" && ",
+                      op_inport->tunnel_key);
     }
     if (rtb_id || source == ROUTE_SOURCE_STATIC ||
         source == ROUTE_SOURCE_LEARNED) {
@@ -13508,6 +13514,7 @@ add_route(struct lflow_table *lflows, const struct ovn_datapath *od,
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_ROUTING, priority,
                   ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                  WITH_INPORT_KEY(op_inport ? op_inport->tunnel_key : 0),
                   WITH_HINT(stage_hint));
     if (op && !is_transit_router_port(op) &&
         bfd_is_port_running(bfd_ports, op->key)) {
@@ -13516,11 +13523,12 @@ add_route(struct lflow_table *lflows, const struct ovn_datapath *od,
          * route to that port so LRPs sharing a connected prefix do not
          * generate conflicting flows with identical matches. */
         if (!op_inport) {
-            ds_put_format(&match, " && inport == %s", op->json_key);
+            ds_put_format(&match, " && __inport == %"PRIu32, op->tunnel_key);
         }
         ds_put_format(&match, " && udp.dst == 3784");
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_ROUTING, priority + 1,
                       ds_cstr(&match), ds_cstr(&common_actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(stage_hint));
     }
     ds_destroy(&match);
@@ -16914,7 +16922,7 @@ build_ecmp_stateful_egr_flows_for_lrouter_port(
 {
     ds_clear(match);
     ds_put_format(match, REGBIT_NEEDS_ECMP_STATEFUL_COMMIT " == 1 && ip && "
-                  "outport == %s", op->json_key);
+                  "__outport == %"PRIu32, op->tunnel_key);
 
     ds_clear(actions);
     ds_put_format(actions,
@@ -16923,7 +16931,8 @@ build_ecmp_stateful_egr_flows_for_lrouter_port(
                   "output;",
                   op->sb->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ECMP_STATEFUL_EGR, 100,
-                  ds_cstr(match), ds_cstr(actions), lflow_ref);
+                  ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_OUTPORT_KEY(op->tunnel_key));
 }
 
 static void
