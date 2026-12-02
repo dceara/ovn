@@ -6702,7 +6702,7 @@ build_lswitch_learn_fdb_op(
         || (lsp_is_localnet(op->nbsp) && localnet_can_learn_mac(op->nbsp))) {
         ds_clear(match);
         ds_clear(actions);
-        ds_put_format(match, "inport == %s", op->json_key);
+        ds_put_format(match, "__inport == %"PRIu32, op->tunnel_key);
         if (lsp_is_localnet(op->nbsp)) {
             ds_put_cstr(actions, "flags.localnet = 1; ");
         }
@@ -6721,12 +6721,13 @@ build_lswitch_learn_fdb_op(
                       REGBIT_LKUP_FDB_DL_INNER " = 1; next;");
         ovn_lflow_add(lflows, op->od, lkup_stage, 120,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         ds_put_cstr(match, " && "REGBIT_LKUP_FDB" == 0");
         ovn_lflow_add(lflows, op->od, put_stage, 120,
                       ds_cstr(match), "put_fdb(inport, eth.src); next;",
-                      op->lflow_ref, WITH_IO_PORT(op->key),
+                      op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbsp->header_));
 
         /* Lookup: Prio: 110, match: arp (i.e, arp.sha != 0)
@@ -6746,7 +6747,8 @@ build_lswitch_learn_fdb_op(
                         " = lookup_fdb(inport, arp.sha); next;");
         ovn_lflow_add(lflows, op->od, lkup_stage, 110,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         ds_put_cstr(match, " && ("REGBIT_LKUP_FDB" == 0 "
                                  "|| " REGBIT_LKUP_FDB_DL_INNER " == 0)");
@@ -6754,7 +6756,7 @@ build_lswitch_learn_fdb_op(
                       ds_cstr(match), "put_fdb(inport, eth.src); "
                                       "put_fdb(inport, arp.sha); "
                                       "next;",
-                      op->lflow_ref, WITH_IO_PORT(op->key),
+                      op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbsp->header_));
 
         /* Lookup: Prio: 120, match: nd.tll == 0,
@@ -6771,12 +6773,13 @@ build_lswitch_learn_fdb_op(
                       REGBIT_LKUP_FDB_DL_INNER " = 1; next;");
         ovn_lflow_add(lflows, op->od, lkup_stage, 120,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         ds_put_cstr(match, " && "REGBIT_LKUP_FDB" == 0");
         ovn_lflow_add(lflows, op->od, put_stage, 120,
                       ds_cstr(match), "put_fdb(inport, eth.src); next;",
-                      op->lflow_ref, WITH_IO_PORT(op->key),
+                      op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbsp->header_));
 
         /* Lookup: Prio: 110, match: nd_na (i.e, nd_na.tll != 0)
@@ -6797,7 +6800,8 @@ build_lswitch_learn_fdb_op(
                         "= lookup_fdb(inport, nd.tll); next;");
         ovn_lflow_add(lflows, op->od, lkup_stage, 110,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         ds_put_cstr(match, " && ("REGBIT_LKUP_FDB" == 0 "
                                  "|| " REGBIT_LKUP_FDB_DL_INNER " == 0)");
@@ -6805,7 +6809,7 @@ build_lswitch_learn_fdb_op(
                       ds_cstr(match), "put_fdb(inport, eth.src); "
                                       "put_fdb(inport, nd.tll); "
                                       "next;",
-                      op->lflow_ref, WITH_IO_PORT(op->key),
+                      op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbsp->header_));
 
         /* Lookup: Prio: 120, match: nd.sll == 0,
@@ -6822,12 +6826,13 @@ build_lswitch_learn_fdb_op(
                       REGBIT_LKUP_FDB_DL_INNER " = 1; next;");
         ovn_lflow_add(lflows, op->od, lkup_stage, 120,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         ds_put_cstr(match, " && "REGBIT_LKUP_FDB" == 0");
         ovn_lflow_add(lflows, op->od, put_stage, 120,
                       ds_cstr(match), "put_fdb(inport, eth.src); next;",
-                      op->lflow_ref, WITH_IO_PORT(op->key),
+                      op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbsp->header_));
 
         /* Lookup: Prio: 110, match: nd_ns (i.e, nd.sll != 0)
@@ -6848,7 +6853,8 @@ build_lswitch_learn_fdb_op(
                         "= lookup_fdb(inport, nd.sll); next;");
         ovn_lflow_add(lflows, op->od, lkup_stage, 110,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         ds_put_cstr(match, " && ("REGBIT_LKUP_FDB" == 0 "
                                  "|| " REGBIT_LKUP_FDB_DL_INNER " == 0)");
@@ -6856,7 +6862,7 @@ build_lswitch_learn_fdb_op(
                       ds_cstr(match), "put_fdb(inport, eth.src); "
                                       "put_fdb(inport, nd.sll); "
                                       "next;",
-                      op->lflow_ref, WITH_IO_PORT(op->key),
+                      op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbsp->header_));
 
         /* Lookup: Prio: 100, match: any eth packet,
@@ -6870,12 +6876,13 @@ build_lswitch_learn_fdb_op(
                       " = lookup_fdb(inport, eth.src); next;");
         ovn_lflow_add(lflows, op->od, lkup_stage, 100,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
 
         ds_put_cstr(match, " && "REGBIT_LKUP_FDB" == 0");
         ovn_lflow_add(lflows, op->od, put_stage, 100,
                       ds_cstr(match), "put_fdb(inport, eth.src); next;",
-                      op->lflow_ref, WITH_IO_PORT(op->key),
+                      op->lflow_ref, WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbsp->header_));
     }
 }

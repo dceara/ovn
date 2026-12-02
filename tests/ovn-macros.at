@@ -1500,6 +1500,19 @@ ovn_strip_lflows() {
      sed 's/table=[[0-9]]\{1,2\}\s\?/table=??/g' | sort
 }
 
+# Render numeric port matches symbolically for comparisons against snapshots.
+# Pass only ports from the datapath whose flows are being compared.
+ovn_name_lflow_ports() {
+    local port key substitutions=
+    for port; do
+        key=$(fetch_column sb:Port_Binding tunnel_key logical_port="$port")
+        test -n "$key" || return 1
+        substitutions="$substitutions
+s/\(__\(in\|out\)port == \)$key\([[^0-9]]\|$\)/\1\"$port\"\3/g"
+    done
+    sed "$substitutions"
+}
+
 # The ECMP group and member ids are derived from hashes of the routes, replace
 # them with <gid> and <mid>.
 ovn_strip_ecmp_ids() {
