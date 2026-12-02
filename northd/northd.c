@@ -6593,10 +6593,11 @@ build_lswitch_port_sec_op(struct ovn_port *op, struct lflow_table *lflows,
             WITH_HINT(&op->nbsp->header_));
 
         ds_clear(match);
-        ds_put_format(match, "outport == %s", op->json_key);
+        ds_put_format(match, "__outport == %"PRIu32, op->tunnel_key);
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_UNKNOWN, 50,
                       ds_cstr(match), debug_drop_action(), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_OUTPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbsp->header_));
         return;
     }
 
@@ -6631,19 +6632,21 @@ build_lswitch_port_sec_op(struct ovn_port *op, struct lflow_table *lflows,
 
         ds_clear(match);
         if (lsp_is_localnet(op->nbsp)) {
-            ds_put_format(match, "outport == %s", op->json_key);
+            ds_put_format(match, "__outport == %"PRIu32, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_APPLY_PORT_SEC, 100,
                           ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                          WITH_IO_PORT(op->key),
+                          WITH_OUTPORT_KEY(op->tunnel_key),
                           WITH_HINT(&op->nbsp->header_));
         } else if (ls_has_localnet_port(op->od)) {
             const struct ovn_port *lp = vector_get(&op->od->localnet_ports, 0,
                                                    struct ovn_port *);
-            ds_put_format(match, "outport == %s && __inport == %"PRIu32,
-                          lp->json_key, op->tunnel_key);
+            ds_put_format(match,
+                          "__outport == %"PRIu32" && __inport == %"PRIu32,
+                          lp->tunnel_key, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_APPLY_PORT_SEC, 110,
                           ds_cstr(match), ds_cstr(actions), op->lflow_ref,
                           WITH_INPORT_KEY(op->tunnel_key),
+                          WITH_OUTPORT_KEY(lp->tunnel_key),
                           WITH_HINT(&lp->nbsp->header_));
         }
     } else if (lsp_is_router(op->nbsp)) {
