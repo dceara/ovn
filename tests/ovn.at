@@ -19724,11 +19724,12 @@ check_row_count Port_Binding 1 logical_port=mp-ls1-ls2-lp2
 hv3_uuid=$(fetch_column sb:Chassis _uuid name=hv3)
 check_column "$hv3_uuid" sb:Port_Binding chassis logical_port=mp-ls1-ls2-lp2
 
-AT_CHECK([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
+port_key=$(fetch_column sb:Port_Binding tunnel_key logical_port=ls1-lp1)
+AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
-  table=??(ls_in_mirror       ), priority=100  , match=(inport == "ls1-lp1"), action=(mirror("mp-ls1-ls2-lp2"); next;)
+  table=??(ls_in_mirror       ), priority=100  , match=(__inport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); next;)
   table=??(ls_out_mirror      ), priority=0    , match=(1), action=(output;)
-  table=??(ls_out_mirror      ), priority=100  , match=(outport == "ls1-lp1"), action=(mirror("mp-ls1-ls2-lp2"); output;)
+  table=??(ls_out_mirror      ), priority=100  , match=(__outport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); output;)
 ])
 
 as hv2 reset_pcap_file hv2-vif1 hv2/vif1
@@ -19809,19 +19810,20 @@ check ovn-nbctl lsp-attach-mirror ls1-lp1 mirror0
 check ovn-nbctl mirror-rule-add mirror0 200 '1' skip
 check ovn-nbctl --wait=hv sync
 
-AT_CHECK([ovn-sbctl lflow-list ls1 | grep mirror | ovn_strip_lflows], [0], [dnl
+AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
-  table=??(ls_in_mirror       ), priority=100  , match=(inport == "ls1-lp1"), action=(mirror("mp-ls1-ls2-lp2"); next;)
-  table=??(ls_in_mirror       ), priority=300  , match=(inport == "ls1-lp1" && (1)), action=(next;)
+  table=??(ls_in_mirror       ), priority=100  , match=(__inport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); next;)
+  table=??(ls_in_mirror       ), priority=300  , match=(__inport == $port_key && (1)), action=(next;)
   table=??(ls_out_mirror      ), priority=0    , match=(1), action=(output;)
-  table=??(ls_out_mirror      ), priority=100  , match=(outport == "ls1-lp1"), action=(mirror("mp-ls1-ls2-lp2"); output;)
-  table=??(ls_out_mirror      ), priority=300  , match=(outport == "ls1-lp1" && (1)), action=(output;)
+  table=??(ls_out_mirror      ), priority=100  , match=(__outport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); output;)
+  table=??(ls_out_mirror      ), priority=300  , match=(__outport == $port_key && (1)), action=(output;)
 ])
 
-AT_CHECK([ovn-sbctl lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
+mirror_key0=$(fetch_column sb:Port_Binding tunnel_key logical_port=mp-ls1-ls2-lp2)
+AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
   table=??(ls_out_pre_acl     ), priority=0    , match=(1), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == $svc_monitor_mac), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=65535, match=(outport == "mp-ls1-ls2-lp2"), action=(next(pipeline=egress, table=??);)
+  table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == \$svc_monitor_mac), action=(next;)
+  table=??(ls_out_pre_acl     ), priority=65535, match=(__outport == $mirror_key0), action=(next(pipeline=egress, table=??);)
 ])
 
 # Check target port deletion.
@@ -19846,21 +19848,22 @@ OVN_CHECK_PACKETS([hv3/vif1-tx.pcap], [expected])
 check ovn-nbctl mirror-rule-add mirror0 300 'udp.dst == 4369' mirror
 check ovn-nbctl --wait=hv sync
 
-AT_CHECK([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
+AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
-  table=??(ls_in_mirror       ), priority=100  , match=(inport == "ls1-lp1"), action=(mirror("mp-ls1-ls2-lp2"); next;)
-  table=??(ls_in_mirror       ), priority=300  , match=(inport == "ls1-lp1" && (1)), action=(next;)
-  table=??(ls_in_mirror       ), priority=400  , match=(inport == "ls1-lp1" && (udp.dst == 4369)), action=(mirror("mp-ls1-ls2-lp2"); next;)
+  table=??(ls_in_mirror       ), priority=100  , match=(__inport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); next;)
+  table=??(ls_in_mirror       ), priority=300  , match=(__inport == $port_key && (1)), action=(next;)
+  table=??(ls_in_mirror       ), priority=400  , match=(__inport == $port_key && (udp.dst == 4369)), action=(mirror("mp-ls1-ls2-lp2"); next;)
   table=??(ls_out_mirror      ), priority=0    , match=(1), action=(output;)
-  table=??(ls_out_mirror      ), priority=100  , match=(outport == "ls1-lp1"), action=(mirror("mp-ls1-ls2-lp2"); output;)
-  table=??(ls_out_mirror      ), priority=300  , match=(outport == "ls1-lp1" && (1)), action=(output;)
-  table=??(ls_out_mirror      ), priority=400  , match=(outport == "ls1-lp1" && (udp.dst == 4369)), action=(mirror("mp-ls1-ls2-lp2"); output;)
+  table=??(ls_out_mirror      ), priority=100  , match=(__outport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); output;)
+  table=??(ls_out_mirror      ), priority=300  , match=(__outport == $port_key && (1)), action=(output;)
+  table=??(ls_out_mirror      ), priority=400  , match=(__outport == $port_key && (udp.dst == 4369)), action=(mirror("mp-ls1-ls2-lp2"); output;)
 ])
 
-AT_CHECK([ovn-sbctl lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
+mirror_key0=$(fetch_column sb:Port_Binding tunnel_key logical_port=mp-ls1-ls2-lp2)
+AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
   table=??(ls_out_pre_acl     ), priority=0    , match=(1), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == $svc_monitor_mac), action=(next;)
-  table=??(ls_out_pre_acl     ), priority=65535, match=(outport == "mp-ls1-ls2-lp2"), action=(next(pipeline=egress, table=??);)
+  table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == \$svc_monitor_mac), action=(next;)
+  table=??(ls_out_pre_acl     ), priority=65535, match=(__outport == $mirror_key0), action=(next(pipeline=egress, table=??);)
 ])
 
 # Packet to send.
