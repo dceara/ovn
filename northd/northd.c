@@ -14732,7 +14732,7 @@ build_lrouter_arp_flow(const struct ovn_datapath *od, struct ovn_port *op,
     struct ds actions = DS_EMPTY_INITIALIZER;
 
     if (op) {
-        ds_put_format(&match, "inport == %s && ", op->json_key);
+        ds_put_format(&match, "__inport == %"PRIu32" && ", op->tunnel_key);
     }
 
     ds_put_format(&match, "arp.op == 1 && arp.tpa == %s", ip_address);
@@ -14755,7 +14755,8 @@ build_lrouter_arp_flow(const struct ovn_datapath *od, struct ovn_port *op,
                   eth_addr);
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, priority, ds_cstr(&match),
-                  ds_cstr(&actions), lflow_ref, WITH_HINT(hint));
+                  ds_cstr(&actions), lflow_ref,
+                  WITH_INPORT_KEY(op ? op->tunnel_key : 0), WITH_HINT(hint));
 
     ds_destroy(&match);
     ds_destroy(&actions);
@@ -14785,7 +14786,7 @@ build_lrouter_nd_flow(const struct ovn_datapath *od, struct ovn_port *op,
     struct ds actions = DS_EMPTY_INITIALIZER;
 
     if (op) {
-        ds_put_format(&match, "inport == %s && ", op->json_key);
+        ds_put_format(&match, "__inport == %"PRIu32" && ", op->tunnel_key);
     }
 
     if (sn_ip_address) {
@@ -14814,6 +14815,7 @@ build_lrouter_nd_flow(const struct ovn_datapath *od, struct ovn_port *op,
                   eth_addr);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, priority,
                   ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                  WITH_INPORT_KEY(op ? op->tunnel_key : 0),
                   WITH_CTRL_METER(copp_meter_get(COPP_ND_NA,
                                                  od->nbr->copp,
                                                  meter_groups)),
@@ -15693,9 +15695,9 @@ build_neigh_learning_flows_for_lrouter_port(
              * REGBIT_LOOKUP_NEIGHBOR_IP_RESULT to 1. */
             ds_clear(match);
             ds_put_format(match,
-                          "inport == %s && arp.spa == %s/%u && "
+                          "__inport == %"PRIu32" && arp.spa == %s/%u && "
                           "arp.tpa == %s && arp.op == 1",
-                          op->json_key,
+                          op->tunnel_key,
                           op->lrp_networks.ipv4_addrs[i].network_s,
                           op->lrp_networks.ipv4_addrs[i].plen,
                           op->lrp_networks.ipv4_addrs[i].addr_s);
@@ -15709,12 +15711,14 @@ build_neigh_learning_flows_for_lrouter_port(
                               " next;";
             ovn_lflow_add(lflows, op->od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 110,
                           ds_cstr(match), actions_s, lflow_ref,
+                          WITH_INPORT_KEY(op->tunnel_key),
                           WITH_HINT(&op->nbrp->header_));
         }
         ds_clear(match);
         ds_put_format(match,
-                      "inport == %s && arp.spa == %s/%u && arp.op == 1",
-                      op->json_key,
+                      "__inport == %"PRIu32" && arp.spa == %s/%u"
+                      " && arp.op == 1",
+                      op->tunnel_key,
                       op->lrp_networks.ipv4_addrs[i].network_s,
                       op->lrp_networks.ipv4_addrs[i].plen);
         if (lrp_is_l3dgw(op)) {
@@ -15729,6 +15733,7 @@ build_neigh_learning_flows_for_lrouter_port(
                       " = lookup_arp_ip(inport, arp.spa); ");
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 100,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbrp->header_));
     }
 
@@ -15744,9 +15749,9 @@ build_neigh_learning_flows_for_lrouter_port(
              * REGBIT_LOOKUP_NEIGHBOR_IP_RESULT to 1. */
             ds_clear(match);
             ds_put_format(match,
-                          "inport == %s && ip6.src == %s/%u && "
+                          "__inport == %"PRIu32" && ip6.src == %s/%u && "
                           "nd.target == %s && nd_ns",
-                          op->json_key,
+                          op->tunnel_key,
                           op->lrp_networks.ipv6_addrs[i].network_s,
                           op->lrp_networks.ipv6_addrs[i].plen,
                           op->lrp_networks.ipv6_addrs[i].addr_s);
@@ -15760,12 +15765,13 @@ build_neigh_learning_flows_for_lrouter_port(
                               " next;";
             ovn_lflow_add(lflows, op->od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 110,
                           ds_cstr(match), actions_s, lflow_ref,
+                          WITH_INPORT_KEY(op->tunnel_key),
                           WITH_HINT(&op->nbrp->header_));
         }
         ds_clear(match);
         ds_put_format(match,
-                      "inport == %s && ip6.src == %s/%u && nd_ns",
-                      op->json_key,
+                      "__inport == %"PRIu32" && ip6.src == %s/%u && nd_ns",
+                      op->tunnel_key,
                       op->lrp_networks.ipv6_addrs[i].network_s,
                       op->lrp_networks.ipv6_addrs[i].plen);
         if (lrp_is_l3dgw(op)) {
@@ -15780,18 +15786,21 @@ build_neigh_learning_flows_for_lrouter_port(
                       " = lookup_nd_ip(inport, ip6.src); ");
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 100,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbrp->header_));
     }
 
     if (lrp_is_l3dgw(op)) {
         ds_clear(match);
-        ds_put_format(match, "inport == %s && (nd_na || nd_ns) && "
+        ds_put_format(match, "__inport == %"PRIu32" && (nd_na || nd_ns) && "
                              "eth.mcast && "
-                             "!is_chassis_resident(%s)", op->json_key,
+                             "!is_chassis_resident(%s)", op->tunnel_key,
                              op->cr_port->json_key);
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 120,
                       ds_cstr(match), REGBIT_LOOKUP_NEIGHBOR_RESULT" = 1; "
-                      "next;", lflow_ref, WITH_HINT(&op->nbrp->header_));
+                      "next;", lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
+                      WITH_HINT(&op->nbrp->header_));
     }
 }
 
@@ -15829,8 +15838,9 @@ build_ND_RA_flows_for_lrouter_port(
     }
 
     ds_clear(match);
-    ds_put_format(match, "inport == %s && ip6.dst == ff02::2 && nd_rs",
-                          op->json_key);
+    ds_put_format(match, "__inport == %"PRIu32" && ip6.dst == ff02::2"
+                  " && nd_rs",
+                  op->tunnel_key);
     ds_clear(actions);
 
     const char *mtu_s = smap_get(
@@ -15886,14 +15896,15 @@ build_ND_RA_flows_for_lrouter_port(
         ds_put_cstr(actions, "); next;");
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ND_RA_OPTIONS, 50,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_CTRL_METER(copp_meter_get(COPP_ND_RA_OPTS,
                                                      op->od->nbr->copp,
                                                      meter_groups)),
                       WITH_HINT(&op->nbrp->header_));
         ds_clear(actions);
         ds_clear(match);
-        ds_put_format(match, "inport == %s && ip6.dst == ff02::2 && "
-                      "nd_ra && "REGBIT_ND_RA_OPTS_RESULT, op->json_key);
+        ds_put_format(match, "__inport == %"PRIu32" && ip6.dst == ff02::2 && "
+                      "nd_ra && "REGBIT_ND_RA_OPTS_RESULT, op->tunnel_key);
 
         char ip6_str[INET6_ADDRSTRLEN + 1];
         struct in6_addr lla;
@@ -15907,6 +15918,7 @@ build_ND_RA_flows_for_lrouter_port(
                       op->lrp_networks.ea_s, ip6_str);
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ND_RA_RESPONSE, 50,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbrp->header_));
     }
 }
