@@ -14671,6 +14671,7 @@ lrouter_nat_add_ext_ip_match(const struct ovn_datapath *od,
                              struct lflow_table *lflows, struct ds *match,
                              const struct nbrec_nat *nat,
                              bool is_v6, bool is_src, int cidr_bits,
+                             uint32_t inport_key, uint32_t outport_key,
                              struct lflow_ref *lflow_ref)
 {
     struct nbrec_address_set *allowed_ext_ips = nat->allowed_ext_ips;
@@ -14713,7 +14714,9 @@ lrouter_nat_add_ext_ip_match(const struct ovn_datapath *od,
                       exempted_ext_ips->name);
 
         ovn_lflow_add(lflows, od, stage, priority, ds_cstr(&match_exempt),
-                      "next;", lflow_ref, WITH_HINT(&nat->header_));
+                      "next;", lflow_ref,
+                      WITH_INPORT_KEY(inport_key),
+                      WITH_OUTPORT_KEY(outport_key), WITH_HINT(&nat->header_));
         ds_destroy(&match_exempt);
     }
 }
@@ -15014,17 +15017,20 @@ build_lrouter_force_snat_flows(struct lflow_table *lflows,
 {
     struct ds match = DS_EMPTY_INITIALIZER;
     struct ds actions = DS_EMPTY_INITIALIZER;
+    uint32_t port_key = l3dgw_port ? l3dgw_port->tunnel_key : 0;
+
     ds_put_format(&match, "ip%s && ip%s.dst == %s",
                   ip_version, ip_version, ip_addr);
     if (l3dgw_port) {
         /* Distributed router: only unSNAT on the chassis where the
          * gateway port is resident. */
-        ds_put_format(&match, " && inport == %s && is_chassis_resident("
-                      "\"%s\")", l3dgw_port->json_key,
+        ds_put_format(&match, " && __inport == %"PRIu32
+                      " && is_chassis_resident(\"%s\")", port_key,
                       l3dgw_port->cr_port->key);
     }
     ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, 110,
-                  ds_cstr(&match), "ct_snat;", lflow_ref);
+                  ds_cstr(&match), "ct_snat;", lflow_ref,
+                  WITH_INPORT_KEY(port_key));
 
     /* Higher priority rules to force SNAT with the configured IP
      * addresses.  This only takes effect when the packet has already been
@@ -15043,15 +15049,16 @@ build_lrouter_force_snat_flows(struct lflow_table *lflows,
          * same ordering it has on a gateway router.  Without the shift
          * even a plain subnet SNAT entry would outrank it and the forced
          * SNAT would never be applied. */
-        ds_put_format(&match, " && outport == %s && is_chassis_resident("
-                      "\"%s\")", l3dgw_port->json_key,
+        ds_put_format(&match, " && __outport == %"PRIu32
+                      " && is_chassis_resident(\"%s\")", port_key,
                       l3dgw_port->cr_port->key);
         snat_prio += NAT_PRIORITY_DGP_OFFSET;
     }
     ds_put_format(&actions, "ct_snat(%s);", ip_addr);
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, snat_prio,
                   ds_cstr(&match), ds_cstr(&actions),
-                  lflow_ref);
+                  lflow_ref,
+                  WITH_OUTPORT_KEY(port_key));
 
     ds_destroy(&match);
     ds_destroy(&actions);
@@ -15160,10 +15167,11 @@ build_lrouter_force_snat_flows_op(struct ovn_port *op,
         ds_clear(match);
         ds_clear(actions);
 
-        ds_put_format(match, "inport == %s && ip4.dst == %s",
-                      op->json_key, op->lrp_networks.ipv4_addrs[i].addr_s);
+        ds_put_format(match, "__inport == %"PRIu32" && ip4.dst == %s",
+                      op->tunnel_key, op->lrp_networks.ipv4_addrs[i].addr_s);
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_UNSNAT, 110,
-                      ds_cstr(match), "ct_snat;", lflow_ref);
+                      ds_cstr(match), "ct_snat;", lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key));
         ds_clear(match);
 
         if (i > OVN_MAX_NETWORK_ID) {
@@ -15186,12 +15194,13 @@ build_lrouter_force_snat_flows_op(struct ovn_port *op,
          * load balanced once. */
         ds_put_format(match, "flags.force_snat_for_lb == 1 && "
                       "flags.network_id == %"PRIuSIZE" && ip4 && "
-                      "outport == %s", network_id, op->json_key);
+                      "__outport == %"PRIu32, network_id, op->tunnel_key);
         ds_put_format(actions, "ct_snat(%s);",
                       op->lrp_networks.ipv4_addrs[network_id].addr_s);
         ovn_lflow_add(lflows, op->od, S_ROUTER_OUT_SNAT, 110,
                       ds_cstr(match), ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_OUTPORT_KEY(op->tunnel_key));
     }
 
     /* op->lrp_networks.ipv6_addrs will always have LLA and that will be
@@ -15200,10 +15209,11 @@ build_lrouter_force_snat_flows_op(struct ovn_port *op,
         ds_clear(match);
         ds_clear(actions);
 
-        ds_put_format(match, "inport == %s && ip6.dst == %s",
-                      op->json_key, op->lrp_networks.ipv6_addrs[i].addr_s);
+        ds_put_format(match, "__inport == %"PRIu32" && ip6.dst == %s",
+                      op->tunnel_key, op->lrp_networks.ipv6_addrs[i].addr_s);
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_UNSNAT, 110,
-                      ds_cstr(match), "ct_snat;", lflow_ref);
+                      ds_cstr(match), "ct_snat;", lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key));
         ds_clear(match);
 
         if (i > OVN_MAX_NETWORK_ID) {
@@ -15226,12 +15236,13 @@ build_lrouter_force_snat_flows_op(struct ovn_port *op,
          * load balanced once. */
         ds_put_format(match, "flags.force_snat_for_lb == 1 && "
                       "flags.network_id == %"PRIuSIZE" && ip6 && "
-                      "outport == %s", network_id, op->json_key);
+                      "__outport == %"PRIu32, network_id, op->tunnel_key);
         ds_put_format(actions, "ct_snat(%s);",
                       op->lrp_networks.ipv6_addrs[network_id].addr_s);
         ovn_lflow_add(lflows, op->od, S_ROUTER_OUT_SNAT, 110,
                       ds_cstr(match), ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_OUTPORT_KEY(op->tunnel_key));
     }
 
     /* This lower-priority flow matches the old behavior for if northd is
@@ -15240,11 +15251,12 @@ build_lrouter_force_snat_flows_op(struct ovn_port *op,
         ds_clear(match);
         ds_clear(actions);
         ds_put_format(match, "flags.force_snat_for_lb == 1 && ip4 && "
-                      "outport == %s", op->json_key);
+                      "__outport == %"PRIu32, op->tunnel_key);
         ds_put_format(actions, "ct_snat(%s);",
                       op->lrp_networks.ipv4_addrs[0].addr_s);
         ovn_lflow_add(lflows, op->od, S_ROUTER_OUT_SNAT, 105,
-                      ds_cstr(match), ds_cstr(actions), lflow_ref);
+                      ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_OUTPORT_KEY(op->tunnel_key));
     }
 
     /* op->lrp_networks.ipv6_addrs will always have LLA, so only add flow if
@@ -15253,11 +15265,12 @@ build_lrouter_force_snat_flows_op(struct ovn_port *op,
         ds_clear(match);
         ds_clear(actions);
         ds_put_format(match, "flags.force_snat_for_lb == 1 && ip6 && "
-                      "outport == %s", op->json_key);
+                      "__outport == %"PRIu32, op->tunnel_key);
         ds_put_format(actions, "ct_snat(%s);",
                       op->lrp_networks.ipv6_addrs[0].addr_s);
         ovn_lflow_add(lflows, op->od, S_ROUTER_OUT_SNAT, 105,
-                      ds_cstr(match), ds_cstr(actions), lflow_ref);
+                      ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_OUTPORT_KEY(op->tunnel_key));
     }
 }
 
@@ -18402,7 +18415,7 @@ build_lrouter_ipv4_ip_input_for_lbnats(
     }
 }
 
-static void
+static uint32_t
 build_lrouter_in_unsnat_match(const struct ovn_datapath *od,
                               const struct nbrec_nat *nat, struct ds *match,
                               bool distributed_nat, bool is_v6,
@@ -18413,11 +18426,13 @@ build_lrouter_in_unsnat_match(const struct ovn_datapath *od,
     ds_put_format(match, "ip && ip%c.dst == %s",
                   is_v6 ? '6' : '4', nat->external_ip);
 
+    uint32_t inport_key = 0;
     if (!od->is_gw_router) {
         /* Distributed router. */
 
         /* Traffic received on l3dgw_port is subject to NAT. */
-        ds_put_format(match, " && inport == %s", l3dgw_port->json_key);
+        inport_key = l3dgw_port->tunnel_key;
+        ds_put_format(match, " && __inport == %"PRIu32, inport_key);
 
         if (!distributed_nat && !vector_is_empty(&od->l3dgw_ports)) {
             /* Flows for NAT rules that are centralized are only
@@ -18426,6 +18441,7 @@ build_lrouter_in_unsnat_match(const struct ovn_datapath *od,
                           l3dgw_port->cr_port->json_key);
         }
     }
+    return inport_key;
 }
 
 static void
@@ -18444,11 +18460,12 @@ build_lrouter_in_unsnat_stateless_flow(struct lflow_table *lflows,
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = od->is_gw_router ? 90 : 100;
 
-    build_lrouter_in_unsnat_match(od, nat, match, distributed_nat, is_v6,
-                                  l3dgw_port);
+    uint32_t inport_key = build_lrouter_in_unsnat_match(
+        od, nat, match, distributed_nat, is_v6, l3dgw_port);
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, priority, ds_cstr(match),
-                  "next;", lflow_ref, WITH_HINT(&nat->header_));
+                  "next;", lflow_ref,
+                  WITH_INPORT_KEY(inport_key), WITH_HINT(&nat->header_));
 }
 
 static void
@@ -18464,8 +18481,8 @@ build_lrouter_in_unsnat_in_czone_flow(struct lflow_table *lflows,
     }
 
     const struct nbrec_nat *nat = nat_entry->nb;
-    build_lrouter_in_unsnat_match(od, nat, match, distributed_nat, is_v6,
-                                  l3dgw_port);
+    uint32_t inport_key = build_lrouter_in_unsnat_match(
+        od, nat, match, distributed_nat, is_v6, l3dgw_port);
 
     /* We're adding two flows: one matching on "M1 && flags.loopback == 0" and
      * the second one matching on "M1 && flags.loopback == 1 && M2".
@@ -18475,14 +18492,16 @@ build_lrouter_in_unsnat_in_czone_flow(struct lflow_table *lflows,
 
     ds_put_cstr(match, " && flags.loopback == 0");
     ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, 100, ds_cstr(match),
-                  "ct_snat_in_czone;", lflow_ref, WITH_HINT(&nat->header_));
+                  "ct_snat_in_czone;", lflow_ref,
+                  WITH_INPORT_KEY(inport_key), WITH_HINT(&nat->header_));
 
     ds_truncate(match, common_match_len);
     /* Update common zone match for the hairpin traffic. */
     ds_put_cstr(match, " && flags.loopback == 1 && flags.use_snat_zone == 1");
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, 100, ds_cstr(match),
-                  "ct_snat;", lflow_ref, WITH_HINT(&nat->header_));
+                  "ct_snat;", lflow_ref,
+                  WITH_INPORT_KEY(inport_key), WITH_HINT(&nat->header_));
 }
 
 static void
@@ -18500,11 +18519,12 @@ build_lrouter_in_unsnat_flow(struct lflow_table *lflows,
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = od->is_gw_router ? 90 : 100;
 
-    build_lrouter_in_unsnat_match(od, nat, match, distributed_nat, is_v6,
-                                  l3dgw_port);
+    uint32_t inport_key = build_lrouter_in_unsnat_match(
+        od, nat, match, distributed_nat, is_v6, l3dgw_port);
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, priority, ds_cstr(match),
-                  "ct_snat;", lflow_ref, WITH_HINT(&nat->header_));
+                  "ct_snat;", lflow_ref,
+                  WITH_INPORT_KEY(inport_key), WITH_HINT(&nat->header_));
 }
 
 static void
@@ -18538,6 +18558,7 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
     ds_put_format(match, "ip && ip%c.dst == %s", is_v6 ? '6' : '4',
                   nat->external_ip);
 
+    uint32_t inport_key = 0;
     if (od->is_gw_router) {
         if (!lport_addresses_is_empty(&lrnat_rec->dnat_force_snat_addrs)) {
             /* Indicate to the future tables that a DNAT has taken
@@ -18554,7 +18575,8 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
         /* Distributed router. */
 
         /* Traffic received on l3dgw_port is subject to NAT. */
-        ds_put_format(match, " && inport == %s", l3dgw_port->json_key);
+        inport_key = l3dgw_port->tunnel_key;
+        ds_put_format(match, " && __inport == %"PRIu32, inport_key);
         if (!distributed_nat && !vector_is_empty(&od->l3dgw_ports)) {
             /* Flows for NAT rules that are centralized are only
             * programmed on the gateway chassis. */
@@ -18566,7 +18588,7 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
     if (nat->allowed_ext_ips || nat->exempted_ext_ips) {
         lrouter_nat_add_ext_ip_match(od, lflows, match, nat,
                                      is_v6, true, cidr_bits,
-                                     lflow_ref);
+                                     inport_key, 0, lflow_ref);
     }
 
     if (stateless) {
@@ -18617,6 +18639,7 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
 
         ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, priority + 1,
                       ds_cstr(match), ds_cstr(&icmp_err_acts), lflow_ref,
+                      WITH_INPORT_KEY(inport_key),
                       WITH_CTRL_METER(icmp4_meter),
                       WITH_HINT(&nat->header_));
 
@@ -18629,7 +18652,8 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
     }
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+                  ds_cstr(actions), lflow_ref,
+                  WITH_INPORT_KEY(inport_key), WITH_HINT(&nat->header_));
 
 }
 
@@ -18687,9 +18711,9 @@ build_lrouter_out_undnat_flow(struct lflow_table *lflows,
     ds_clear(actions);
 
     const struct nbrec_nat *nat = nat_entry->nb;
-    ds_put_format(match, "ip && ip%c.src == %s && outport == %s",
+    ds_put_format(match, "ip && ip%c.src == %s && __outport == %"PRIu32,
                   is_v6 ? '6' : '4', nat->logical_ip,
-                  l3dgw_port->json_key);
+                  l3dgw_port->tunnel_key);
     if (!distributed_nat && !vector_is_empty(&od->l3dgw_ports)) {
         /* Flows for NAT rules that are centralized are only
         * programmed on the gateway chassis. */
@@ -18711,7 +18735,9 @@ build_lrouter_out_undnat_flow(struct lflow_table *lflows,
     }
 
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_UNDNAT, 100, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+                  ds_cstr(actions), lflow_ref,
+                  WITH_OUTPORT_KEY(l3dgw_port->tunnel_key),
+                  WITH_HINT(&nat->header_));
 }
 
 static void
@@ -18746,7 +18772,7 @@ build_lrouter_out_is_dnat_local(struct lflow_table *lflows,
                   WITH_HINT(&nat->header_));
 }
 
-static void
+static uint32_t
 build_lrouter_out_snat_match(struct lflow_table *lflows,
                              const struct ovn_datapath *od,
                              const struct nbrec_nat *nat,
@@ -18764,11 +18790,12 @@ build_lrouter_out_snat_match(struct lflow_table *lflows,
                   is_reverse ? "dst" : "src",
                   nat->logical_ip);
 
+    uint32_t port_key = 0;
     if (!od->is_gw_router) {
         /* Distributed router. */
-        ds_put_format(match, " && %s == %s",
-                      is_reverse ? "inport" : "outport",
-                      l3dgw_port->json_key);
+        port_key = l3dgw_port->tunnel_key;
+        ds_put_format(match, " && %s == %"PRIu32,
+                      is_reverse ? "__inport" : "__outport", port_key);
         if (!vector_is_empty(&od->l3dgw_ports)) {
             ds_put_format(match, " && is_chassis_resident(\"%s\")",
                           distributed_nat
@@ -18780,12 +18807,15 @@ build_lrouter_out_snat_match(struct lflow_table *lflows,
     if (nat->allowed_ext_ips || nat->exempted_ext_ips) {
         lrouter_nat_add_ext_ip_match(od, lflows, match, nat,
                                      is_v6, is_reverse, cidr_bits,
+                                     is_reverse ? port_key : 0,
+                                     is_reverse ? 0 : port_key,
                                      lflow_ref);
     }
 
     if (nat->match[0]) {
         ds_put_format(match, " && (%s)", nat->match);
     }
+    return port_key;
 }
 
 static void
@@ -18806,9 +18836,9 @@ build_lrouter_out_snat_stateless_flow(struct lflow_table *lflows,
 
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = lrouter_nat_get_priority(od, nat, false, cidr_bits);
-    build_lrouter_out_snat_match(lflows, od, nat, match, distributed_nat,
-                                 cidr_bits, is_v6, l3dgw_port, lflow_ref,
-                                 false);
+    uint32_t outport_key = build_lrouter_out_snat_match(
+        lflows, od, nat, match, distributed_nat, cidr_bits, is_v6,
+        l3dgw_port, lflow_ref, false);
 
     if (!od->is_gw_router && distributed_nat) {
         ds_put_format(actions, "eth.src = "ETH_ADDR_FMT"; ",
@@ -18819,7 +18849,8 @@ build_lrouter_out_snat_stateless_flow(struct lflow_table *lflows,
                   is_v6 ? '6' : '4', nat->external_ip);
 
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+                  ds_cstr(actions), lflow_ref,
+                  WITH_OUTPORT_KEY(outport_key), WITH_HINT(&nat->header_));
 }
 
 static void
@@ -18842,9 +18873,9 @@ build_lrouter_out_snat_in_czone_flow(struct lflow_table *lflows,
     uint16_t priority = lrouter_nat_get_priority(od, nat, false, cidr_bits);
     struct ds zone_actions = DS_EMPTY_INITIALIZER;
 
-    build_lrouter_out_snat_match(lflows, od, nat, match, distributed_nat,
-                                 cidr_bits, is_v6, l3dgw_port,
-                                 lflow_ref, false);
+    uint32_t outport_key = build_lrouter_out_snat_match(
+        lflows, od, nat, match, distributed_nat, cidr_bits, is_v6,
+        l3dgw_port, lflow_ref, false);
 
     if (distributed_nat) {
         ds_put_format(actions, "eth.src = "ETH_ADDR_FMT"; ",
@@ -18868,12 +18899,14 @@ build_lrouter_out_snat_in_czone_flow(struct lflow_table *lflows,
     ds_put_cstr(&zone_actions, ");");
 
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+                  ds_cstr(actions), lflow_ref,
+                  WITH_OUTPORT_KEY(outport_key), WITH_HINT(&nat->header_));
 
     ds_put_cstr(match, " && "REGBIT_DST_NAT_IP_LOCAL" == 1");
 
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority + 1, ds_cstr(match),
-                  ds_cstr(&zone_actions), lflow_ref, WITH_HINT(&nat->header_));
+                  ds_cstr(&zone_actions), lflow_ref,
+                  WITH_OUTPORT_KEY(outport_key), WITH_HINT(&nat->header_));
 
     ds_destroy(&zone_actions);
 }
@@ -18897,9 +18930,9 @@ build_lrouter_out_snat_flow(struct lflow_table *lflows,
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = lrouter_nat_get_priority(od, nat, false, cidr_bits);
 
-    build_lrouter_out_snat_match(lflows, od, nat, match, distributed_nat,
-                                 cidr_bits, is_v6, l3dgw_port, lflow_ref,
-                                 false);
+    uint32_t outport_key = build_lrouter_out_snat_match(
+        lflows, od, nat, match, distributed_nat, cidr_bits, is_v6,
+        l3dgw_port, lflow_ref, false);
 
     if (!od->is_gw_router && distributed_nat) {
         ds_put_format(actions, "eth.src = "ETH_ADDR_FMT"; ",
@@ -18914,7 +18947,8 @@ build_lrouter_out_snat_flow(struct lflow_table *lflows,
     ds_put_format(actions, ");");
 
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+                  ds_cstr(actions), lflow_ref,
+                  WITH_OUTPORT_KEY(outport_key), WITH_HINT(&nat->header_));
 
     /* For the SNAT networks, we need to make sure that connections are
      * properly tracked so we can decide whether to perform SNAT on traffic
@@ -18942,18 +18976,20 @@ build_lrouter_out_snat_flow(struct lflow_table *lflows,
         ds_put_format(actions, "ct_next(%s);", zone);
         ovn_lflow_add(lflows, od, S_ROUTER_OUT_POST_UNDNAT, 70 + prio_offset,
                       ds_cstr(match), ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_OUTPORT_KEY(outport_key));
 
-        build_lrouter_out_snat_match(lflows, od, nat, match,
-                                     distributed_nat, cidr_bits, is_v6,
-                                     l3dgw_port, lflow_ref, true);
+        uint32_t inport_key = build_lrouter_out_snat_match(
+            lflows, od, nat, match, distributed_nat, cidr_bits, is_v6,
+            l3dgw_port, lflow_ref, true);
         size_t match_any_state_len = match->length;
         ds_put_cstr(match, " && (!ct.trk || !ct.rpl)");
         ds_clear(actions);
         ds_put_format(actions, "ct_%s;", zone);
         ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority + prio_offset,
                       ds_cstr(match), ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_INPORT_KEY(inport_key));
 
         /* New traffic that goes into the SNAT network is committed to the
          * correct CT zone to avoid SNAT-ing replies.*/
@@ -18963,7 +18999,8 @@ build_lrouter_out_snat_flow(struct lflow_table *lflows,
         ds_put_format(actions, "ct_commit_to_zone(%s);", zone);
         ovn_lflow_add(lflows, od, S_ROUTER_OUT_POST_SNAT,
                       priority + prio_offset, ds_cstr(match), ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_INPORT_KEY(inport_key));
     }
 }
 
@@ -18978,9 +19015,9 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                                         struct lflow_ref *lflow_ref)
 {
         ds_clear(match);
-        ds_put_format(match, "inport == %s && "REGBIT_PKT_LARGER
+        ds_put_format(match, "__inport == %"PRIu32" && "REGBIT_PKT_LARGER
                       " && "REGBIT_EGRESS_LOOPBACK" == 0",
-                      l3dgw_port->json_key);
+                      l3dgw_port->tunnel_key);
 
         ds_clear(actions);
         if (!is_v6) {
@@ -19004,6 +19041,7 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 mtu, l3dgw_port->json_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_INPORT_KEY(l3dgw_port->tunnel_key),
                           WITH_CTRL_METER(copp_meter_get(COPP_ICMP4_ERR,
                                                          od->nbr->copp,
                                                          meter_groups)),
@@ -19029,6 +19067,7 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 mtu, l3dgw_port->json_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_INPORT_KEY(l3dgw_port->tunnel_key),
                           WITH_CTRL_METER(copp_meter_get(COPP_ICMP6_ERR,
                                                          od->nbr->copp,
                                                          meter_groups)),
@@ -19050,11 +19089,13 @@ build_lrouter_ingress_flow(struct lflow_table *lflows,
     if (!vector_is_empty(&od->l3dgw_ports) && nat_entry->type == SNAT) {
         ds_clear(match);
         ds_put_format(
-            match, "inport == %s && %s == %s",
-            l3dgw_port->json_key,
+            match, "__inport == %"PRIu32" && %s == %s",
+            l3dgw_port->tunnel_key,
             is_v6 ? "ip6.src" : "ip4.src", nat->external_ip);
         ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 120, ds_cstr(match),
-                      "next;", lflow_ref, WITH_HINT(&nat->header_));
+                      "next;", lflow_ref,
+                      WITH_INPORT_KEY(l3dgw_port->tunnel_key),
+                      WITH_HINT(&nat->header_));
     }
     /* Logical router ingress table 0:
     * For NAT on a distributed router, add rules allowing
@@ -19070,15 +19111,15 @@ build_lrouter_ingress_flow(struct lflow_table *lflows,
                                   "gateway_mtu", 0);
         ds_clear(match);
         ds_put_format(match,
-                      "eth.dst == "ETH_ADDR_FMT" && inport == %s"
+                      "eth.dst == "ETH_ADDR_FMT" && __inport == %"PRIu32
                       " && is_chassis_resident(\"%s\")",
                       ETH_ADDR_ARGS(mac),
-                      l3dgw_port->json_key,
+                      l3dgw_port->tunnel_key,
                       nat->logical_port);
         build_gateway_mtu_flow(lflows, l3dgw_port,
                                S_ROUTER_IN_ADMISSION, 50, 55,
                                match, actions, &nat->header_,
-                               lflow_ref, 0, 0,
+                               lflow_ref, l3dgw_port->tunnel_key, 0,
                                REG_INPORT_ETH_ADDR " = %s; next;",
                                l3dgw_port->lrp_networks.ea_s);
         if (gw_mtu) {
@@ -19198,17 +19239,19 @@ build_dgp_lrouter_commit_all(const struct ovn_datapath *od,
      * should be reply in both zones. */
     ds_clear(match);
     ds_put_format(match, "ip && (!ct.trk || !ct.rpl) && "
-                  "inport == %s && is_chassis_resident(%s)",
-                  l3dgw_port->json_key, l3dgw_port->cr_port->json_key);
+                  "__inport == %"PRIu32" && is_chassis_resident(%s)",
+                  l3dgw_port->tunnel_key, l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_DEFRAG, 10, ds_cstr(match),
-                  "ct_next(dnat);", lflow_ref);
+                  "ct_next(dnat);", lflow_ref,
+                  WITH_INPORT_KEY(l3dgw_port->tunnel_key));
 
     ds_clear(match);
-    ds_put_format(match, "ip && ct.new && inport == %s && "
-                 "is_chassis_resident(%s)", l3dgw_port->json_key,
+    ds_put_format(match, "ip && ct.new && __inport == %"PRIu32" && "
+                 "is_chassis_resident(%s)", l3dgw_port->tunnel_key,
                  l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 10, ds_cstr(match),
-                  "ct_commit_to_zone(dnat);", lflow_ref);
+                  "ct_commit_to_zone(dnat);", lflow_ref,
+                  WITH_INPORT_KEY(l3dgw_port->tunnel_key));
 
     /* We would lose the CT state especially the ct.new flag if we have
      * mixed SNAT and DNAT on single LR. In order to know if we actually
@@ -19217,48 +19260,54 @@ build_dgp_lrouter_commit_all(const struct ovn_datapath *od,
      * based on that. */
     ds_clear(match);
     ds_put_format(match, "ip && ct.new && "
-                  "inport == %s && is_chassis_resident(%s)",
-                  l3dgw_port->json_key, l3dgw_port->cr_port->json_key);
+                  "__inport == %"PRIu32" && is_chassis_resident(%s)",
+                  l3dgw_port->tunnel_key, l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_POST_UNSNAT, 10, ds_cstr(match),
-                  "flags.unsnat_new = 1; next;", lflow_ref);
+                  "flags.unsnat_new = 1; next;", lflow_ref,
+                  WITH_INPORT_KEY(l3dgw_port->tunnel_key));
     ds_clear(match);
     ds_put_format(match, "ip && !ct.trk && "
-                  "inport == %s && is_chassis_resident(%s)",
-                  l3dgw_port->json_key, l3dgw_port->cr_port->json_key);
+                  "__inport == %"PRIu32" && is_chassis_resident(%s)",
+                  l3dgw_port->tunnel_key, l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_POST_UNSNAT, 10, ds_cstr(match),
                   "flags.unsnat_not_tracked = 1; next;",
-                  lflow_ref);
+                  lflow_ref,
+                  WITH_INPORT_KEY(l3dgw_port->tunnel_key));
 
     /* Note: We can use match on "!ct.rpl" as optimization here, even if the
      * previous state is from different zone. The packet that is already reply
      * should be reply in both zones. */
     ds_clear(match);
     ds_put_format(match, "ip && (!ct.trk || !ct.rpl) && "
-                  "flags.unsnat_not_tracked == 1 && outport == %s && "
-                  "is_chassis_resident(%s)", l3dgw_port->json_key,
+                  "flags.unsnat_not_tracked == 1 && __outport == %"PRIu32" && "
+                  "is_chassis_resident(%s)", l3dgw_port->tunnel_key,
                   l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_POST_UNDNAT, 10, ds_cstr(match),
-                  "ct_next(snat);", lflow_ref);
+                  "ct_next(snat);", lflow_ref,
+                  WITH_OUTPORT_KEY(l3dgw_port->tunnel_key));
     ds_clear(match);
-    ds_put_format(match, "ip && flags.unsnat_new == 1 && outport == %s && "
-                  "is_chassis_resident(%s)", l3dgw_port->json_key,
+    ds_put_format(match, "ip && flags.unsnat_new == 1 && __outport == %"PRIu32
+                  " && is_chassis_resident(%s)", l3dgw_port->tunnel_key,
                   l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_POST_UNDNAT, 10, ds_cstr(match),
-                  "next;", lflow_ref);
+                  "next;", lflow_ref,
+                  WITH_OUTPORT_KEY(l3dgw_port->tunnel_key));
 
     ds_clear(match);
     ds_put_format(match, "ip && (!ct.trk || !ct.rpl) && "
-                  "flags.unsnat_new == 1 && outport == %s && "
+                  "flags.unsnat_new == 1 && __outport == %"PRIu32" && "
                   "is_chassis_resident(%s)",
-                  l3dgw_port->json_key, l3dgw_port->cr_port->json_key);
+                  l3dgw_port->tunnel_key, l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, 10, ds_cstr(match),
-                  "ct_commit_to_zone(snat);", lflow_ref);
+                  "ct_commit_to_zone(snat);", lflow_ref,
+                  WITH_OUTPORT_KEY(l3dgw_port->tunnel_key));
     ds_clear(match);
     ds_put_format(match, "ip && ct.new && "
-                  "outport == %s && is_chassis_resident(%s)",
-                  l3dgw_port->json_key, l3dgw_port->cr_port->json_key);
+                  "__outport == %"PRIu32" && is_chassis_resident(%s)",
+                  l3dgw_port->tunnel_key, l3dgw_port->cr_port->json_key);
     ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, 10, ds_cstr(match),
-                  "ct_commit_to_zone(snat);", lflow_ref);
+                  "ct_commit_to_zone(snat);", lflow_ref,
+                  WITH_OUTPORT_KEY(l3dgw_port->tunnel_key));
 }
 
 static void
@@ -19358,6 +19407,8 @@ build_lrouter_nat_defrag_and_lb(
             continue;
         }
 
+        uint32_t gateway_key = nat_entry->l3dgw_port
+            ? nat_entry->l3dgw_port->tunnel_key : 0;
         bool stateless = lrouter_dnat_and_snat_is_stateless(nat_entry);
         bool is_v6 = nat_entry_is_v6(nat_entry);
         unsigned int cidr_bits = nat_entry->logical_ip_cidr_bits;
@@ -19413,20 +19464,21 @@ build_lrouter_nat_defrag_and_lb(
                  * failed to convert the destination. */
                 ds_clear(match);
                 ds_put_format(
-                    match, "inport == %s && outport == %s && ip%s.dst == %s",
-                    nat_entry->l3dgw_port->json_key,
-                    nat_entry->l3dgw_port->json_key,
+                    match, "__inport == %"PRIu32" && __outport == %"PRIu32
+                    " && ip%s.dst == %s", gateway_key, gateway_key,
                     is_v6 ? "6" : "4", nat->external_ip);
                 ovn_lflow_add(lflows, od, S_ROUTER_IN_ARP_RESOLVE, 150,
                               ds_cstr(match), debug_drop_action(), lflow_ref,
+                              WITH_INPORT_KEY(gateway_key),
+                              WITH_OUTPORT_KEY(gateway_key),
                               WITH_HINT(&nat->header_));
                 /* Now for packets coming from other (downlink) LRPs, allow ARP
                  * resolve for the NAT IP, so that such packets can be
                  * forwarded for E/W NAT. */
                 ds_clear(match);
                 ds_put_format(
-                    match, "outport == %s && %s == %s",
-                    nat_entry->l3dgw_port->json_key,
+                    match, "__outport == %"PRIu32" && %s == %s",
+                    gateway_key,
                     is_v6 ? REG_NEXT_HOP_IPV6 : REG_NEXT_HOP_IPV4,
                     nat->external_ip);
                 ds_clear(actions);
@@ -19436,15 +19488,18 @@ build_lrouter_nat_defrag_and_lb(
                     nat_entry->l3dgw_port->lrp_networks.ea_s);
                 ovn_lflow_add(lflows, od, S_ROUTER_IN_ARP_RESOLVE, 100,
                               ds_cstr(match), ds_cstr(actions), lflow_ref,
+                              WITH_OUTPORT_KEY(gateway_key),
                               WITH_HINT(&nat->header_));
                 if (od->redirect_bridged && nat_entry->is_distributed) {
+                    const struct ovn_port *dgp =
+                        vector_get(&od->l3dgw_ports, 0,
+                                   const struct ovn_port *);
                     ds_clear(match);
                     ds_put_format(
                             match,
-                            "outport == %s && ip%s.src == %s "
+                            "__outport == %"PRIu32" && ip%s.src == %s "
                             "&& is_chassis_resident(\"%s\")",
-                            vector_get(&od->l3dgw_ports, 0,
-                                       const struct ovn_port *)->json_key,
+                            dgp->tunnel_key,
                             is_v6 ? "6" : "4", nat->logical_ip,
                             nat->logical_port);
                     ds_clear(actions);
@@ -19457,6 +19512,7 @@ build_lrouter_nat_defrag_and_lb(
                     }
                     ovn_lflow_add(lflows, od, S_ROUTER_IN_ARP_RESOLVE, 90,
                                   ds_cstr(match), ds_cstr(actions), lflow_ref,
+                                  WITH_OUTPORT_KEY(dgp->tunnel_key),
                                   WITH_HINT(&nat->header_));
                 }
                 sset_add(&nat_entries, nat->external_ip);
@@ -19523,9 +19579,9 @@ build_lrouter_nat_defrag_and_lb(
             ds_clear(match);
             ds_clear(actions);
             ds_put_format(match,
-                          "ip%s.src == %s && outport == %s",
+                          "ip%s.src == %s && __outport == %"PRIu32,
                           is_v6 ? "6" : "4", nat->logical_ip,
-                          nat_entry->l3dgw_port->json_key);
+                          gateway_key);
             /* Add a rule to drop traffic from a distributed NAT if
              * the virtual port has not claimed yet becaused otherwise
              * the traffic will be centralized misconfiguring the TOR switch.
@@ -19535,6 +19591,7 @@ build_lrouter_nat_defrag_and_lb(
             if (op && op->nbsp && !strcmp(op->nbsp->type, "virtual")) {
                 ovn_lflow_add(lflows, od, S_ROUTER_IN_GW_REDIRECT, 80,
                               ds_cstr(match), debug_drop_action(), lflow_ref,
+                              WITH_OUTPORT_KEY(gateway_key),
                               WITH_HINT(&nat->header_));
             }
             ds_put_format(match, " && is_chassis_resident(\"%s\")",
@@ -19545,6 +19602,7 @@ build_lrouter_nat_defrag_and_lb(
                           nat->external_ip);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_GW_REDIRECT, 100,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_OUTPORT_KEY(gateway_key),
                           WITH_HINT(&nat->header_));
         }
 
@@ -19556,10 +19614,10 @@ build_lrouter_nat_defrag_and_lb(
         if (!vector_is_empty(&od->l3dgw_ports)) {
             /* Distributed router. */
             ds_clear(match);
-            ds_put_format(match, "ip%s.dst == %s && outport == %s",
+            ds_put_format(match, "ip%s.dst == %s && __outport == %"PRIu32,
                           is_v6 ? "6" : "4",
                           nat->external_ip,
-                          nat_entry->l3dgw_port->json_key);
+                          gateway_key);
             if (!nat_entry->is_distributed) {
                 ds_put_format(match, " && is_chassis_resident(%s)",
                               nat_entry->l3dgw_port->cr_port->json_key);
@@ -19586,6 +19644,7 @@ build_lrouter_nat_defrag_and_lb(
                           ovn_stage_get_table(S_ROUTER_IN_ADMISSION));
             ovn_lflow_add(lflows, od, S_ROUTER_OUT_EGR_LOOP, 100,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_OUTPORT_KEY(gateway_key),
                           WITH_HINT(&nat->header_));
         }
     }
