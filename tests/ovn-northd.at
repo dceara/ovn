@@ -7797,8 +7797,10 @@ AT_CHECK([ovn-sbctl --columns=tags list logical_flow | grep lsp0 -c], [0], [dnl
 check ovn-nbctl --wait=sb set Logical_Switch_Port lsp0 enabled=false \
     options:requested-tnl-key=42
 AT_CHECK([ovn-sbctl --columns=tags list logical_flow | grep lsp0 -c], [0], [dnl
-2
+1
 ])
+check_row_count Logical_Flow 1 external_ids:stage-name=ls_in_l2_unknown \
+    tags:outport_key=42
 check_row_count Logical_Flow 1 tags:inport_key=42 'match="__inport == 42"'
 
 dnl A real input port named "none" uses its assigned key.
@@ -11132,8 +11134,8 @@ ovn_strip_lflows ], [0], [dnl
   table=??(ls_in_l2_lkup      ), priority=71   , match=(eth.mcast && ip), action=(outport = "_MC_flood_l2"; output;)
   table=??(ls_in_l2_lkup      ), priority=72   , match=(eth.mcast && (nd_na || nd_rs || nd_ra)), action=(outport = "_MC_flood"; output;)
   table=??(ls_in_l2_unknown   ), priority=0    , match=(1), action=(output;)
+  table=??(ls_in_l2_unknown   ), priority=50   , match=(__outport == 42), action=(drop;)
   table=??(ls_in_l2_unknown   ), priority=50   , match=(outport == "none"), action=(drop;)
-  table=??(ls_in_l2_unknown   ), priority=50   , match=(outport == "sw0p1"), action=(drop;)
   table=??(ls_out_apply_port_sec), priority=0    , match=(1), action=(next;)
   table=??(ls_out_apply_port_sec), priority=50   , match=(reg0[[15]] == 1), action=(drop;)
   table=??(ls_out_check_port_sec), priority=0    , match=(1), action=(reg0[[15]] = check_out_port_sec(); next;)
@@ -11144,7 +11146,7 @@ check ovn-nbctl --wait=sb set Logical_Switch_Port sw0p2 options:qdisc_queue_id=1
 check_row_count Logical_Flow 1 pipeline=ingress priority=70 tags:inport_key=52 \
     'match="__inport == 52"'
 check_row_count Logical_Flow 1 pipeline=egress priority=110 tags:inport_key=52 \
-    'match="outport == \"localnetport\" && __inport == 52"'
+    'match="__outport == 53 && __inport == 52"'
 ovn-sbctl dump-flows sw0 > sw0flows
 AT_CAPTURE_FILE([sw0flows])
 
@@ -11174,10 +11176,10 @@ ovn_strip_lflows ], [0], [dnl
   table=??(ls_in_l2_lkup      ), priority=71   , match=(eth.mcast && ip), action=(outport = "_MC_flood_l2"; output;)
   table=??(ls_in_l2_lkup      ), priority=72   , match=(eth.mcast && (nd_na || nd_rs || nd_ra)), action=(outport = "_MC_flood"; output;)
   table=??(ls_in_l2_unknown   ), priority=0    , match=(1), action=(output;)
+  table=??(ls_in_l2_unknown   ), priority=50   , match=(__outport == 42), action=(drop;)
   table=??(ls_in_l2_unknown   ), priority=50   , match=(outport == "none"), action=(drop;)
-  table=??(ls_in_l2_unknown   ), priority=50   , match=(outport == "sw0p1"), action=(drop;)
   table=??(ls_out_apply_port_sec), priority=0    , match=(1), action=(next;)
-  table=??(ls_out_apply_port_sec), priority=110  , match=(outport == "localnetport" && __inport == 52), action=(set_queue(10); next;)
+  table=??(ls_out_apply_port_sec), priority=110  , match=(__outport == 53 && __inport == 52), action=(set_queue(10); next;)
   table=??(ls_out_apply_port_sec), priority=50   , match=(reg0[[15]] == 1), action=(drop;)
   table=??(ls_out_check_port_sec), priority=0    , match=(1), action=(reg0[[15]] = check_out_port_sec(); next;)
   table=??(ls_out_check_port_sec), priority=100  , match=(eth.mcast), action=(reg0[[15]] = 0; next;)
@@ -11219,8 +11221,8 @@ ovn_strip_lflows ], [0], [dnl
   table=??(ls_in_l2_unknown   ), priority=0    , match=(1), action=(output;)
   table=??(ls_in_l2_unknown   ), priority=50   , match=(outport == "none"), action=(drop;)
   table=??(ls_out_apply_port_sec), priority=0    , match=(1), action=(next;)
-  table=??(ls_out_apply_port_sec), priority=100  , match=(outport == "localnetport"), action=(set_queue(10); next;)
-  table=??(ls_out_apply_port_sec), priority=110  , match=(outport == "localnetport" && __inport == 52), action=(set_queue(10); next;)
+  table=??(ls_out_apply_port_sec), priority=100  , match=(__outport == 53), action=(set_queue(10); next;)
+  table=??(ls_out_apply_port_sec), priority=110  , match=(__outport == 53 && __inport == 52), action=(set_queue(10); next;)
   table=??(ls_out_apply_port_sec), priority=50   , match=(reg0[[15]] == 1), action=(drop;)
   table=??(ls_out_check_port_sec), priority=0    , match=(1), action=(reg0[[15]] = check_out_port_sec(); next;)
   table=??(ls_out_check_port_sec), priority=100  , match=(eth.mcast), action=(reg0[[15]] = 0; next;)
