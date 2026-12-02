@@ -6259,8 +6259,9 @@ check_lflows() {
     match=$(grep -c "match=(ip4.dst == 20.0.0.100/32)" <<< "$ro1_ip_routing")
     AT_CHECK([test "$expected" = "$match"])
 
-    ro1_arp_resolve=$(grep lr_in_arp_resolve <<< "$ro1_flows")
-    match=$(grep -c 'match=(outport == "ro1-sw" && reg0 == {20.0.0.100})' <<< "$ro1_arp_resolve")
+    ro1_arp_resolve=$(grep lr_in_arp_resolve <<< "$ro1_flows" |
+        ovn_name_lflow_ports ro1-sw)
+    match=$(grep -c 'match=(__outport == "ro1-sw" && reg0 == {20.0.0.100})' <<< "$ro1_arp_resolve")
     AT_CHECK([test "$expected" = "$match"])
 
     ro2_flows=$(ovn-sbctl lflow-list ro2)
@@ -6269,8 +6270,9 @@ check_lflows() {
     match=$(grep -c "match=(ip4.dst == 10.0.0.100/32)" <<< "$ro2_ip_routing")
     AT_CHECK([test "$expected" = "$match"])
 
-    ro2_arp_resolve=$(grep lr_in_arp_resolve <<< "$ro2_flows")
-    match=$(grep -c 'match=(outport == "ro2-sw" && reg0 == {10.0.0.100})' <<< "$ro2_arp_resolve")
+    ro2_arp_resolve=$(grep lr_in_arp_resolve <<< "$ro2_flows" |
+        ovn_name_lflow_ports ro2-sw)
+    match=$(grep -c 'match=(__outport == "ro2-sw" && reg0 == {10.0.0.100})' <<< "$ro2_arp_resolve")
     AT_CHECK([test "$expected" = "$match"])
 
     ro3_flows=$(ovn-sbctl lflow-list ro3)
@@ -17397,7 +17399,9 @@ check ovn-nbctl lr-add peer \
     -- set Logical_Router_Port tr-peer peer=peer-tr options:requested-chassis=remote \
     -- lrp-add peer peer-tr 00:00:00:00:04:02 10.40.0.2/24 fd00:40::2/64 peer=tr-peer
 check ovn-nbctl --wait=sb sync
-AT_CHECK([ovn-sbctl lflow-list peer | grep lr_in_arp_resolve | grep 'outport == "peer-tr"' | grep -q 'eth.dst = 00:00:00:00:04:01'])
+AT_CHECK([ovn-sbctl lflow-list peer | grep lr_in_arp_resolve |
+    ovn_name_lflow_ports peer-tr | grep '__outport == "peer-tr"' |
+    grep -q 'eth.dst = 00:00:00:00:04:01'])
 CHECK_NO_CHANGE_AFTER_RECOMPUTE
 check ovn-nbctl --wait=sb lrp-del tr-peer -- lr-del peer
 CHECK_NO_CHANGE_AFTER_RECOMPUTE

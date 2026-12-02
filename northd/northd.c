@@ -16440,9 +16440,9 @@ build_arp_resolve_flows_for_lrp(struct ovn_port *op,
     if (op->peer && op->nbrp->peer) {
         if (op->lrp_networks.n_ipv4_addrs) {
             ds_clear(match);
-            ds_put_format(match, "outport == %s && "
+            ds_put_format(match, "__outport == %"PRIu32" && "
                           REG_NEXT_HOP_IPV4 "== ",
-                          op->peer->json_key);
+                          op->peer->tunnel_key);
             op_put_v4_networks(match, op, false);
 
             ds_clear(actions);
@@ -16450,14 +16450,15 @@ build_arp_resolve_flows_for_lrp(struct ovn_port *op,
                           op->lrp_networks.ea_s);
             ovn_lflow_add(lflows, op->peer->od, S_ROUTER_IN_ARP_RESOLVE, 100,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_OUTPORT_KEY(op->peer->tunnel_key),
                           WITH_HINT(&op->nbrp->header_));
         }
 
         if (op->lrp_networks.n_ipv6_addrs) {
             ds_clear(match);
-            ds_put_format(match, "outport == %s && "
+            ds_put_format(match, "__outport == %"PRIu32" && "
                           REG_NEXT_HOP_IPV6 " == ",
-                          op->peer->json_key);
+                          op->peer->tunnel_key);
             op_put_v6_networks(match, op);
 
             ds_clear(actions);
@@ -16465,6 +16466,7 @@ build_arp_resolve_flows_for_lrp(struct ovn_port *op,
                           op->lrp_networks.ea_s);
             ovn_lflow_add(lflows, op->peer->od, S_ROUTER_IN_ARP_RESOLVE, 100,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_OUTPORT_KEY(op->peer->tunnel_key),
                           WITH_HINT(&op->nbrp->header_));
         }
     }
@@ -16480,8 +16482,8 @@ build_arp_resolve_flows_for_lrp(struct ovn_port *op,
              * on this node, we will redirect the packet to gateway
              * chassis, by setting destination mac router port mac.*/
             ds_clear(match);
-            ds_put_format(match, "outport == %s && "
-                          "!is_chassis_resident(%s)", op->json_key,
+            ds_put_format(match, "__outport == %"PRIu32" && "
+                          "!is_chassis_resident(%s)", op->tunnel_key,
                           op->cr_port->json_key);
             ds_clear(actions);
             ds_put_format(actions, "eth.dst = %s; next;",
@@ -16489,6 +16491,7 @@ build_arp_resolve_flows_for_lrp(struct ovn_port *op,
 
             ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ARP_RESOLVE, 50,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_OUTPORT_KEY(op->tunnel_key),
                           WITH_HINT(&op->nbrp->header_));
         }
     }
@@ -16776,15 +16779,16 @@ build_arp_resolve_flows_for_lsp(
                     }
 
                     ds_clear(match);
-                    ds_put_format(match, "outport == %s && "
+                    ds_put_format(match, "__outport == %"PRIu32" && "
                                   REG_NEXT_HOP_IPV4 " == %s",
-                                  peer->json_key, ip_s);
+                                  peer->tunnel_key, ip_s);
 
                     ds_clear(actions);
                     ds_put_format(actions, "eth.dst = %s; next;", ea_s);
                     ovn_lflow_add(lflows, peer->od, S_ROUTER_IN_ARP_RESOLVE,
                                   100, ds_cstr(match), ds_cstr(actions),
                                   op->lflow_ref,
+                                  WITH_OUTPORT_KEY(peer->tunnel_key),
                                   WITH_HINT(&op->nbsp->header_));
                 }
             }
@@ -16805,15 +16809,16 @@ build_arp_resolve_flows_for_lsp(
                     }
 
                     ds_clear(match);
-                    ds_put_format(match, "outport == %s && "
+                    ds_put_format(match, "__outport == %"PRIu32" && "
                                   REG_NEXT_HOP_IPV6 " == %s",
-                                  peer->json_key, ip_s);
+                                  peer->tunnel_key, ip_s);
 
                     ds_clear(actions);
                     ds_put_format(actions, "eth.dst = %s; next;", ea_s);
                     ovn_lflow_add(lflows, peer->od, S_ROUTER_IN_ARP_RESOLVE,
                                   100, ds_cstr(match), ds_cstr(actions),
                                   op->lflow_ref,
+                                  WITH_OUTPORT_KEY(peer->tunnel_key),
                                   WITH_HINT(&op->nbsp->header_));
                 }
             }
@@ -16848,9 +16853,9 @@ build_arp_resolve_flows_for_lsp(
 
             if (router_port->lrp_networks.n_ipv4_addrs) {
                 ds_clear(match);
-                ds_put_format(match, "outport == %s && "
+                ds_put_format(match, "__outport == %"PRIu32" && "
                               REG_NEXT_HOP_IPV4 " == ",
-                              peer->json_key);
+                              peer->tunnel_key);
                 op_put_v4_networks(match, router_port, false);
 
                 ds_clear(actions);
@@ -16858,14 +16863,15 @@ build_arp_resolve_flows_for_lsp(
                                           router_port->lrp_networks.ea_s);
                 ovn_lflow_add(lflows, peer->od, S_ROUTER_IN_ARP_RESOLVE, 100,
                               ds_cstr(match), ds_cstr(actions), op->lflow_ref,
+                              WITH_OUTPORT_KEY(peer->tunnel_key),
                               WITH_HINT(&op->nbsp->header_));
             }
 
             if (router_port->lrp_networks.n_ipv6_addrs) {
                 ds_clear(match);
-                ds_put_format(match, "outport == %s && "
+                ds_put_format(match, "__outport == %"PRIu32" && "
                               REG_NEXT_HOP_IPV6 " == ",
-                              peer->json_key);
+                              peer->tunnel_key);
                 op_put_v6_networks(match, router_port);
 
                 ds_clear(actions);
@@ -16873,6 +16879,7 @@ build_arp_resolve_flows_for_lsp(
                               router_port->lrp_networks.ea_s);
                 ovn_lflow_add(lflows, peer->od, S_ROUTER_IN_ARP_RESOLVE, 100,
                               ds_cstr(match), ds_cstr(actions), op->lflow_ref,
+                              WITH_OUTPORT_KEY(peer->tunnel_key),
                               WITH_HINT(&op->nbsp->header_));
             }
         }
@@ -19773,9 +19780,9 @@ build_routable_flows_for_router_port(
 
             for (size_t k = 0; k < ra.n_addrs; k++) {
                 ds_clear(match);
-                ds_put_format(match, "outport == %s && "
+                ds_put_format(match, "__outport == %"PRIu32" && "
                               REG_NEXT_HOP_IPV4" == {",
-                              router_port->json_key);
+                              router_port->tunnel_key);
                 bool first = true;
                 for (size_t j = 0; j < ra.laddrs[k].n_ipv4_addrs; j++) {
                     if (!first) {
@@ -19791,7 +19798,8 @@ build_routable_flows_for_router_port(
                               ra.laddrs[k].ea_s);
                 ovn_lflow_add(lflows, router_port->od, S_ROUTER_IN_ARP_RESOLVE,
                               100, ds_cstr(match), ds_cstr(actions),
-                              lrp->stateful_lflow_ref);
+                              lrp->stateful_lflow_ref,
+                              WITH_OUTPORT_KEY(router_port->tunnel_key));
             }
         }
     }
