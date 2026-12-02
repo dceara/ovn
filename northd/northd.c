@@ -17678,10 +17678,10 @@ build_dhcp_relay_flows_for_lrouter_port(struct ovn_port *op,
         ds_clear(actions);
 
         ds_put_format(
-            match, "inport == %s && "
+            match, "__inport == %"PRIu32" && "
             "ip4.src == {0.0.0.0, %s/%u} && ip4.dst == 255.255.255.255 && "
             "ip.frag == 0 && udp.src == 68 && udp.dst == 67",
-            op->json_key, lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
+            op->tunnel_key, lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
         ds_put_format(actions,
                       REGBIT_DHCP_RELAY_REQ_CHK
                       " = dhcp_relay_req_chk(%s, %s);"
@@ -17690,6 +17690,7 @@ build_dhcp_relay_flows_for_lrouter_port(struct ovn_port *op,
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 110,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_CTRL_METER(copp_meter_get(COPP_DHCPV4_RELAY,
                                                      op->od->nbr->copp,
                                                      meter_groups)),
@@ -17701,11 +17702,11 @@ build_dhcp_relay_flows_for_lrouter_port(struct ovn_port *op,
         ds_clear(actions);
 
         ds_put_format(
-            match, "inport == %s && "
+            match, "__inport == %"PRIu32" && "
             "ip4.src == {0.0.0.0, %s/%u} && ip4.dst == 255.255.255.255 && "
             "udp.src == 68 && udp.dst == 67 && "
             REGBIT_DHCP_RELAY_REQ_CHK,
-            op->json_key, lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
+            op->tunnel_key, lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
         ds_put_format(actions,
                       "ip4.src = %s; ip4.dst = %s; udp.src = 67; next; "
                       "/* DHCP_RELAY_REQ */",
@@ -17713,6 +17714,7 @@ build_dhcp_relay_flows_for_lrouter_port(struct ovn_port *op,
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_DHCP_RELAY_REQ, 100,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbrp->header_));
     }
 
@@ -17721,15 +17723,16 @@ build_dhcp_relay_flows_for_lrouter_port(struct ovn_port *op,
         ds_clear(actions);
 
         ds_put_format(
-            match, "inport == %s && "
+            match, "__inport == %"PRIu32" && "
             "ip4.src == {0.0.0.0, %s/%u} && ip4.dst == 255.255.255.255 && "
             "udp.src == 68 && udp.dst == 67 && "
             REGBIT_DHCP_RELAY_REQ_CHK" == 0",
-            op->json_key, lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
+            op->tunnel_key, lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
         ds_put_format(actions, "drop; /* DHCP_RELAY_REQ */");
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_DHCP_RELAY_REQ, 1,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(&op->nbrp->header_));
     }
 
