@@ -10500,9 +10500,10 @@ build_dhcpv4_options_flows(struct ovn_port *op,
              *     broadcasting the DHCPREQUEST.
              */
             ds_put_format(
-                &match, "inport == %s && eth.src == %s && "
+                &match, "__inport == %"PRIu32" && eth.src == %s && "
                 "%s && udp.src == 68 && udp.dst == 67",
-                inport->json_key, lsp_addrs->ea_s, ds_cstr(&ipv4_addr_match));
+                inport->tunnel_key, lsp_addrs->ea_s,
+                ds_cstr(&ipv4_addr_match));
 
             if (is_external) {
                 ds_put_format(&match, " && is_chassis_resident(%s)",
@@ -10511,7 +10512,7 @@ build_dhcpv4_options_flows(struct ovn_port *op,
 
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_DHCP_OPTIONS, 100,
                           ds_cstr(&match), ds_cstr(&options_action), lflow_ref,
-                          WITH_IO_PORT(inport->key),
+                          WITH_INPORT_KEY(inport->tunnel_key),
                           WITH_CTRL_METER(copp_meter_get(COPP_DHCPV4_OPTS,
                                                          op->od->nbs->copp,
                                                          meter_groups)),
@@ -10521,10 +10522,10 @@ build_dhcpv4_options_flows(struct ovn_port *op,
             /* If REGBIT_DHCP_OPTS_RESULT is set, it means the
              * put_dhcp_opts action is successful. */
             ds_put_format(
-                &match, "inport == %s && eth.src == %s && "
+                &match, "__inport == %"PRIu32" && eth.src == %s && "
                 "ip4 && udp.src == 68 && udp.dst == 67"
                 " && "REGBIT_DHCP_OPTS_RESULT,
-                inport->json_key, lsp_addrs->ea_s);
+                inport->tunnel_key, lsp_addrs->ea_s);
 
             if (is_external) {
                 ds_put_format(&match, " && is_chassis_resident(%s)",
@@ -10533,7 +10534,7 @@ build_dhcpv4_options_flows(struct ovn_port *op,
 
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_DHCP_RESPONSE, 100,
                           ds_cstr(&match), ds_cstr(&response_action),
-                          lflow_ref, WITH_IO_PORT(inport->key),
+                          lflow_ref, WITH_INPORT_KEY(inport->tunnel_key),
                           WITH_HINT(&op->nbsp->dhcpv4_options->header_));
             ds_destroy(&options_action);
             ds_destroy(&response_action);
@@ -10554,13 +10555,14 @@ build_dhcpv4_options_flows(struct ovn_port *op,
                 const char *dhcp_actions =
                     REGBIT_ACL_VERDICT_ALLOW" = 1; next;";
                 ds_clear(&match);
-                ds_put_format(&match, "outport == %s && eth.src == %s "
+                ds_put_format(&match, "__outport == %"PRIu32
+                              " && eth.src == %s "
                               "&& ip4.src == %s && udp && udp.src == 67 "
-                              "&& udp.dst == 68",op->json_key,
+                              "&& udp.dst == 68", op->tunnel_key,
                               server_mac, server_id);
                 ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_ACL_EVAL, 34000,
                               ds_cstr(&match),dhcp_actions, lflow_ref,
-                              WITH_IO_PORT(op->key),
+                              WITH_OUTPORT_KEY(op->tunnel_key),
                               WITH_HINT(&op->nbsp->dhcpv4_options->header_));
             }
             break;
@@ -10587,10 +10589,10 @@ build_dhcpv6_options_flows(struct ovn_port *op,
                 &options_action, &response_action)) {
             ds_clear(&match);
             ds_put_format(
-                &match, "inport == %s && eth.src == %s"
+                &match, "__inport == %"PRIu32" && eth.src == %s"
                 " && ip6.mcast && ip6.dst == ff02::1:2"
                 " && udp.src == 546 && udp.dst == 547",
-                inport->json_key, lsp_addrs->ea_s);
+                inport->tunnel_key, lsp_addrs->ea_s);
 
             if (is_external) {
                 ds_put_format(&match, " && is_chassis_resident(%s)",
@@ -10599,7 +10601,7 @@ build_dhcpv6_options_flows(struct ovn_port *op,
 
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_DHCP_OPTIONS, 100,
                           ds_cstr(&match), ds_cstr(&options_action), lflow_ref,
-                          WITH_IO_PORT(inport->key),
+                          WITH_INPORT_KEY(inport->tunnel_key),
                           WITH_CTRL_METER(copp_meter_get(COPP_DHCPV6_OPTS,
                                                          op->od->nbs->copp,
                                                          meter_groups)),
@@ -10610,7 +10612,7 @@ build_dhcpv6_options_flows(struct ovn_port *op,
             ds_put_cstr(&match, " && "REGBIT_DHCP_OPTS_RESULT);
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_DHCP_RESPONSE, 100,
                           ds_cstr(&match), ds_cstr(&response_action),
-                          lflow_ref, WITH_IO_PORT(inport->key),
+                          lflow_ref, WITH_INPORT_KEY(inport->tunnel_key),
                           WITH_HINT(&op->nbsp->dhcpv6_options->header_));
             ds_destroy(&options_action);
             ds_destroy(&response_action);
@@ -10636,13 +10638,14 @@ build_dhcpv6_options_flows(struct ovn_port *op,
                 const char *dhcp6_actions =
                     REGBIT_ACL_VERDICT_ALLOW" = 1; next;";
                 ds_clear(&match);
-                ds_put_format(&match, "outport == %s && eth.src == %s "
+                ds_put_format(&match, "__outport == %"PRIu32
+                              " && eth.src == %s "
                               "&& ip6.src == %s && udp && udp.src == 547 "
-                              "&& udp.dst == 546", op->json_key,
+                              "&& udp.dst == 546", op->tunnel_key,
                               server_mac, server_ip);
                 ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_ACL_EVAL, 34000,
                               ds_cstr(&match),dhcp6_actions, lflow_ref,
-                              WITH_IO_PORT(op->key),
+                              WITH_OUTPORT_KEY(op->tunnel_key),
                               WITH_HINT(&op->nbsp->dhcpv6_options->header_));
             }
             break;
@@ -10724,10 +10727,10 @@ build_lswitch_dhcp_relay_flows(struct ovn_port *op,
     ds_clear(actions);
 
     ds_put_format(
-        match, "inport == %s && eth.src == %s && "
+        match, "__inport == %"PRIu32" && eth.src == %s && "
         "ip4.src == {0.0.0.0, %s/%u} && ip4.dst == 255.255.255.255 && "
         "udp.src == 68 && udp.dst == 67",
-        op->json_key, op->lsp_addrs[0].ea_s,
+        op->tunnel_key, op->lsp_addrs[0].ea_s,
         lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
     ds_put_format(actions,
                   "eth.dst = %s; outport = %s; next; /* DHCP_RELAY_REQ */",
@@ -10737,7 +10740,7 @@ build_lswitch_dhcp_relay_flows(struct ovn_port *op,
                   ds_cstr(match),
                   ds_cstr(actions),
                   op->lflow_ref,
-                  WITH_IO_PORT(op->key),
+                  WITH_INPORT_KEY(op->tunnel_key),
                   WITH_HINT(&op->nbsp->header_));
     ds_clear(match);
     ds_clear(actions);
