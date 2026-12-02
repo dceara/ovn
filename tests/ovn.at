@@ -28534,22 +28534,22 @@ ovn-sbctl dump-flows sw1 > sbflows2
 ## TCP Load balancer health check flows.
 # TCP backend - verify flow matches on inport, destination IP, and TCP source port.
 AT_CHECK([grep "priority=110" sbflows1 | grep "handle_svc_check" | \
-          grep 'inport == "sw0-p1"' | grep "ip4.dst == 10.0.0.1" | \
+          ovn_name_lflow_ports sw0-p1 | grep '__inport == "sw0-p1"' | grep "ip4.dst == 10.0.0.1" | \
           grep -q "tcp.src == 80" ])
 
 AT_CHECK([grep "priority=110" sbflows2 | grep "handle_svc_check" | \
-          grep 'inport == "sw1-p1"' | grep "ip4.dst == 20.0.0.1" | \
+          ovn_name_lflow_ports sw1-p1 | grep '__inport == "sw1-p1"' | grep "ip4.dst == 20.0.0.1" | \
           grep -q "tcp.src == 80" ])
 
 ## UDP Load balancer health check flows.
 # UDP backend - verify flow uses ICMP type 3 instead of TCP.
 AT_CHECK([grep "priority=110" sbflows1 | grep "handle_svc_check" | \
-          grep 'inport == "sw0-p2"' | grep "ip4.dst == 10.0.0.1" | \
+          ovn_name_lflow_ports sw0-p2 | grep '__inport == "sw0-p2"' | grep "ip4.dst == 10.0.0.1" | \
           grep -q "icmp4.type == 3"])
 
 # Verify NO TCP match in the UDP backend flow.
 AT_CHECK([grep "priority=110" sbflows1 | grep "handle_svc_check" | \
-          grep 'inport == "sw0-p2"' | grep "tcp.src"], [1])
+          ovn_name_lflow_ports sw0-p2 | grep '__inport == "sw0-p2"' | grep "tcp.src"], [1])
 
 # Verify NO ARP responder flows using svc_monitor_mac for the router port IPs.
 # The router port IPs should use the LRP MAC, not the global svc_monitor_mac.
@@ -28684,22 +28684,22 @@ ovn-sbctl dump-flows sw1 > sbflows2
 ## TCP Load balancer health check flows.
 # TCP backend - verify flow matches on inport, destination IP, and TCP source port.
 AT_CHECK([grep "priority=110" sbflows1 | grep "handle_svc_check" | \
-          grep 'inport == "sw0-p1"' | grep "ip6.dst == 2001::1" | \
+          ovn_name_lflow_ports sw0-p1 | grep '__inport == "sw0-p1"' | grep "ip6.dst == 2001::1" | \
           grep -q "tcp.src == 80" ])
 
 AT_CHECK([grep "priority=110" sbflows2 | grep "handle_svc_check" | \
-          grep 'inport == "sw1-p1"' | grep "ip6.dst == 2002::1" | \
+          ovn_name_lflow_ports sw1-p1 | grep '__inport == "sw1-p1"' | grep "ip6.dst == 2002::1" | \
           grep -q "tcp.src == 80" ])
 
 ## UDP Load balancer health check flows.
 # UDP backend - verify flow uses ICMP instead of TCP.
 AT_CHECK([grep "priority=110" sbflows1 | grep "handle_svc_check" | \
-          grep 'inport == "sw0-p2"' | grep "ip6.dst == 2001::1" | \
+          ovn_name_lflow_ports sw0-p2 | grep '__inport == "sw0-p2"' | grep "ip6.dst == 2001::1" | \
           grep -q "icmp6.type == 1"])
 
 # Verify NO TCP match in the UDP backend flow.
 AT_CHECK([grep "priority=110" sbflows1 | grep "handle_svc_check" | \
-          grep 'inport == "sw0-p2"' | grep "tcp.src"], [1])
+          ovn_name_lflow_ports sw0-p2 | grep '__inport == "sw0-p2"' | grep "tcp.src"], [1])
 
 # Verify NO IPv6 ND responder flows using svc_monitor_mac for the router port IPs.
 # The router port IPs should use the LRP MAC, not the global svc_monitor_mac.

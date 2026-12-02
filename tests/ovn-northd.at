@@ -1895,21 +1895,23 @@ check ovn-nbctl --wait=sb ls-lb-add prov lb2
 AS_BOX([Regular VIF backend on a switch without a localnet port.])
 AT_CAPTURE_FILE([sw0_lflows])
 AT_CHECK([ovn-sbctl dump-flows sw0 | tee sw0_lflows | grep ls_in_l2_lkup dnl
- | grep handle_svc_check | ovn_strip_lflows], [0], [dnl
+ | grep handle_svc_check |
+    ovn_name_lflow_ports vm-port | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_l2_lkup      ), priority=110  , match=(__inport == "vm-port" && ip4.dst == 10.0.0.1 && ip4.src == 10.0.0.10 && eth.dst == 00:00:00:00:01:01 && tcp.src == 80), action=(handle_svc_check(inport);)
   table=??(ls_in_l2_lkup      ), priority=110  , match=(eth.dst == $svc_monitor_mac && (tcp || icmp || icmp6)), action=(handle_svc_check(inport);)
-  table=??(ls_in_l2_lkup      ), priority=110  , match=(inport == "vm-port" && ip4.dst == 10.0.0.1 && ip4.src == 10.0.0.10 && eth.dst == 00:00:00:00:01:01 && tcp.src == 80), action=(handle_svc_check(inport);)
 ])
 
 AS_BOX([External backends get a localnet copy, the regular one does not.])
 AT_CAPTURE_FILE([prov_lflows])
 AT_CHECK([ovn-sbctl dump-flows prov | tee prov_lflows | grep ls_in_l2_lkup dnl
- | grep handle_svc_check | ovn_strip_lflows], [0], [dnl
+ | grep handle_svc_check |
+    ovn_name_lflow_ports bm-tcp bm-udp prov-localnet prov-vm | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_l2_lkup      ), priority=110  , match=(__inport == "bm-tcp" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.10 && eth.dst == 00:00:00:00:02:01 && tcp.src == 80), action=(handle_svc_check(inport);)
+  table=??(ls_in_l2_lkup      ), priority=110  , match=(__inport == "bm-udp" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.20 && eth.dst == 00:00:00:00:02:01 && icmp4.type == 3), action=(handle_svc_check(inport);)
+  table=??(ls_in_l2_lkup      ), priority=110  , match=(__inport == "prov-localnet" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.10 && eth.dst == 00:00:00:00:02:01 && tcp.src == 80), action=(inport = "bm-tcp"; handle_svc_check(inport);)
+  table=??(ls_in_l2_lkup      ), priority=110  , match=(__inport == "prov-localnet" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.20 && eth.dst == 00:00:00:00:02:01 && icmp4.type == 3), action=(inport = "bm-udp"; handle_svc_check(inport);)
+  table=??(ls_in_l2_lkup      ), priority=110  , match=(__inport == "prov-vm" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.30 && eth.dst == 00:00:00:00:02:01 && tcp.src == 80), action=(handle_svc_check(inport);)
   table=??(ls_in_l2_lkup      ), priority=110  , match=(eth.dst == $svc_monitor_mac && (tcp || icmp || icmp6)), action=(handle_svc_check(inport);)
-  table=??(ls_in_l2_lkup      ), priority=110  , match=(inport == "bm-tcp" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.10 && eth.dst == 00:00:00:00:02:01 && tcp.src == 80), action=(handle_svc_check(inport);)
-  table=??(ls_in_l2_lkup      ), priority=110  , match=(inport == "bm-udp" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.20 && eth.dst == 00:00:00:00:02:01 && icmp4.type == 3), action=(handle_svc_check(inport);)
-  table=??(ls_in_l2_lkup      ), priority=110  , match=(inport == "prov-localnet" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.10 && eth.dst == 00:00:00:00:02:01 && tcp.src == 80), action=(inport = "bm-tcp"; handle_svc_check(inport);)
-  table=??(ls_in_l2_lkup      ), priority=110  , match=(inport == "prov-localnet" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.20 && eth.dst == 00:00:00:00:02:01 && icmp4.type == 3), action=(inport = "bm-udp"; handle_svc_check(inport);)
-  table=??(ls_in_l2_lkup      ), priority=110  , match=(inport == "prov-vm" && ip4.dst == 10.0.50.1 && ip4.src == 10.0.50.30 && eth.dst == 00:00:00:00:02:01 && tcp.src == 80), action=(handle_svc_check(inport);)
 ])
 
 AS_BOX([Removing the localnet port removes the extra lflows.])

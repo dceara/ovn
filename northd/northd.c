@@ -9538,11 +9538,19 @@ build_lb_health_check_response_lflows(
             const char *meter = copp_meter_get(COPP_SVC_MONITOR,
                                                peer_switch_od->nbs->copp,
                                                meter_groups);
-            ds_put_format(match, "inport == \"%s\" && %s",
-                          backend_nb->logical_port, ds_cstr(&probe_match));
+            uint32_t inport_key = 0;
+            if (backend_op && backend_op->od == peer_switch_od) {
+                inport_key = backend_op->tunnel_key;
+                ds_put_format(match, "__inport == %"PRIu32" && %s",
+                              inport_key, ds_cstr(&probe_match));
+            } else {
+                ds_put_format(match, "inport == \"%s\" && %s",
+                              backend_nb->logical_port, ds_cstr(&probe_match));
+            }
             ovn_lflow_add(lflows, peer_switch_od, S_SWITCH_IN_L2_LKUP, 110,
                           ds_cstr(match), "handle_svc_check(inport);",
-                          lb_dps->lflow_ref, WITH_CTRL_METER(meter));
+                          lb_dps->lflow_ref, WITH_CTRL_METER(meter),
+                          WITH_INPORT_KEY(inport_key));
 
             if (!external_backend) {
                 continue;
@@ -9562,11 +9570,12 @@ build_lb_health_check_response_lflows(
             struct ovn_port *lp;
             VECTOR_FOR_EACH (&peer_switch_od->localnet_ports, lp) {
                 ds_clear(match);
-                ds_put_format(match, "inport == %s && %s",
-                              lp->json_key, ds_cstr(&probe_match));
+                ds_put_format(match, "__inport == %"PRIu32" && %s",
+                              lp->tunnel_key, ds_cstr(&probe_match));
                 ovn_lflow_add(lflows, peer_switch_od, S_SWITCH_IN_L2_LKUP, 110,
                               ds_cstr(match), ds_cstr(action),
-                              lb_dps->lflow_ref, WITH_CTRL_METER(meter));
+                              lb_dps->lflow_ref, WITH_CTRL_METER(meter),
+                              WITH_INPORT_KEY(lp->tunnel_key));
             }
         }
     }
