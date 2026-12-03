@@ -13726,8 +13726,8 @@ build_lrouter_flows_for_lb_stateless(struct lrouter_nat_lb_flows_ctx *ctx,
     ds_put_format(ctx->undnat_match, ") && __outport == %"PRIu32,
                   dgp->tunnel_key);
     ds_clear(ctx->gw_redir_action);
-    ds_put_format(ctx->gw_redir_action, "outport = %s; next;",
-                  dgp->cr_port->json_key);
+    ds_put_format(ctx->gw_redir_action, "__outport = %"PRIu32"; next;",
+                  dgp->cr_port->tunnel_key);
 
     ovn_lflow_add(ctx->lflows, od, S_ROUTER_IN_GW_REDIRECT, 200,
                   ds_cstr(ctx->undnat_match), ds_cstr(ctx->gw_redir_action),
@@ -13842,8 +13842,8 @@ build_distr_lrouter_nat_flows_for_lb(struct lrouter_nat_lb_flows_ctx *ctx,
 
     /* If load balancer is distributed, then the response traffic
      * must be returned through the distributed port.*/
-    const char *gw_outport = lb_is_centralized ? dgp->cr_port->json_key
-                                               : dgp->json_key;
+    uint32_t gw_outport_key = lb_is_centralized ? dgp->cr_port->tunnel_key
+                                               : dgp->tunnel_key;
 
     const char *meter = NULL;
 
@@ -13881,7 +13881,7 @@ build_distr_lrouter_nat_flows_for_lb(struct lrouter_nat_lb_flows_ctx *ctx,
                   dgp->tunnel_key);
     ds_clear(ctx->gw_redir_action);
     ds_put_format(ctx->gw_redir_action,
-                  "outport = %s; next;", gw_outport);
+                  "__outport = %"PRIu32"; next;", gw_outport_key);
 
     ovn_lflow_add(ctx->lflows, od, S_ROUTER_IN_GW_REDIRECT, 200,
                   ds_cstr(ctx->undnat_match), ds_cstr(ctx->gw_redir_action),

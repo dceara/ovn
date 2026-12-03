@@ -13575,8 +13575,8 @@ AT_CHECK([grep "lr_in_gw_redirect" R1flows |
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
   table=??(lr_in_gw_redirect  ), priority=100  , match=(ip4.src == 10.0.0.3 && __outport == "R1-PUB" && is_chassis_resident("S0-P0")), action=(eth.src = 30:54:00:00:00:03; reg5 = 172.16.0.110; next;)
   table=??(lr_in_gw_redirect  ), priority=100  , match=(ip6.src == 1000::3 && __outport == "R1-PUB" && is_chassis_resident("S0-P0")), action=(eth.src = 40:54:00:00:00:03; xxreg1 = 3000::c; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 10.0.0.2 && tcp.src == 50001) || (ip4.src == 10.0.0.3 && tcp.src == 50001) || (ip4.src == 10.0.0.4 && tcp.src == 50001)) && __outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 1000::3 && tcp.src == 8080)) && __outport == "R1-PUB"), action=(outport = "cr-R1-PUB"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 10.0.0.2 && tcp.src == 50001) || (ip4.src == 10.0.0.3 && tcp.src == 50001) || (ip4.src == 10.0.0.4 && tcp.src == 50001)) && __outport == "R1-PUB"), action=(__outport = "cr-R1-PUB"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 1000::3 && tcp.src == 8080)) && __outport == "R1-PUB"), action=(__outport = "cr-R1-PUB"; next;)
   table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "R1-PUB"), action=(__outport = "cr-R1-PUB"; next;)
 ])
 
@@ -24922,8 +24922,8 @@ AT_CHECK([cat lr1_lflows_before | grep lr_out_undnat | grep priority=120 | ovn_s
 AT_CHECK([cat lr1_lflows_before | grep lr_in_gw_redirect |
     ovn_name_lflow_ports lr1-up cr-lr1-up | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(__outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(__outport = "cr-lr1-up"; next;)
   table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr1-up"), action=(__outport = "cr-lr1-up"; next;)
 ])
 
@@ -24977,8 +24977,8 @@ AT_CHECK([cat lr1_lflows_after | grep lr_out_undnat | grep priority=120 | ovn_st
 AT_CHECK([cat lr1_lflows_after | grep lr_in_gw_redirect |
     ovn_name_lflow_ports lr1-up cr-lr1-up | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(outport = "lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(outport = "cr-lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(__outport = "lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(__outport = "cr-lr1-up"; next;)
   table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr1-up"), action=(__outport = "cr-lr1-up"; next;)
 ])
 
@@ -25000,8 +25000,8 @@ AT_CHECK([cat lr1_lflows_after | grep lr_out_undnat | grep priority=120 | ovn_st
 AT_CHECK([cat lr1_lflows_after | grep lr_in_gw_redirect |
     ovn_name_lflow_ports lr1-up cr-lr1-up | ovn_strip_lflows], [0], [dnl
   table=??(lr_in_gw_redirect  ), priority=0    , match=(1), action=(next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(outport = "lr1-up"; next;)
-  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(outport = "lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip4 && ((ip4.src == 192.168.0.101 && tcp.src == 10880) || (ip4.src == 192.168.0.102 && tcp.src == 10880)) && __outport == "lr1-up"), action=(__outport = "lr1-up"; next;)
+  table=??(lr_in_gw_redirect  ), priority=200  , match=(ip6 && ((ip6.src == 2001:db8:abcd:1::2 && tcp.src == 10882)) && __outport == "lr1-up"), action=(__outport = "lr1-up"; next;)
   table=??(lr_in_gw_redirect  ), priority=50   , match=(__outport == "lr1-up"), action=(__outport = "cr-lr1-up"; next;)
 ])
 
