@@ -13444,8 +13444,8 @@ add_ecmp_symmetric_reply_flows(struct lflow_table *lflows,
                       is_ipv4_nexthop ? REG_SRC_IPV4 : REG_SRC_IPV6,
                       port_ip);
     }
-    ds_put_format(&actions, "outport = %s; next;",
-                  out_port->json_key);
+    ds_put_format(&actions, "__outport = %"PRIu32"; next;",
+                  out_port->tunnel_key);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_ROUTING, 10300, ds_cstr(&match),
                   ds_cstr(&actions), lflow_ref, WITH_HINT(route->source_hint));
 
