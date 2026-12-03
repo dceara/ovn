@@ -18703,10 +18703,10 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 "icmp4.type = 3; /* Destination Unreachable. */ "
                 "icmp4.code = 4; /* Frag Needed and DF was Set. */ "
                 "icmp4.frag_mtu = %d; "
-                "outport = %s; flags.loopback = 1; output; };",
+                "__outport = %"PRIu32"; flags.loopback = 1; output; };",
                 nat->external_mac,
                 nat->external_ip,
-                mtu, l3dgw_port->json_key);
+                mtu, l3dgw_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
                           WITH_INPORT_KEY(l3dgw_port->tunnel_key),
@@ -18729,10 +18729,10 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 "icmp6.type = 2; /* Packet Too Big. */ "
                 "icmp6.code = 0; "
                 "icmp6.frag_mtu = %d; "
-                "outport = %s; flags.loopback = 1; output; };",
+                "__outport = %"PRIu32"; flags.loopback = 1; output; };",
                 nat->external_mac,
                 nat->external_ip,
-                mtu, l3dgw_port->json_key);
+                mtu, l3dgw_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
                           WITH_INPORT_KEY(l3dgw_port->tunnel_key),
