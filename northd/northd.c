@@ -10248,9 +10248,9 @@ build_lswitch_rport_arp_req_flow(
      * ports then flood it there as well.
      */
     if (vector_len(&od->router_ports) != od->nbs->n_ports) {
-        ds_put_format(&actions, "clone {outport = %s; output; }; "
+        ds_put_format(&actions, "clone {__outport = %"PRIu32"; output; }; "
                                 "outport = \""MC_UNKNOWN"\"; output;",
-                      patch_op->json_key);
+                      patch_op->tunnel_key);
         ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                       ds_cstr(&match), ds_cstr(&actions), lflow_ref,
                       WITH_HINT(stage_hint));
@@ -10261,7 +10261,8 @@ build_lswitch_rport_arp_req_flow(
                           lflow_ref, WITH_HINT(stage_hint));
         }
     } else {
-        ds_put_format(&actions, "outport = %s; output;", patch_op->json_key);
+        ds_put_format(&actions, "__outport = %"PRIu32"; output;",
+                      patch_op->tunnel_key);
         ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                       ds_cstr(&match), ds_cstr(&actions), lflow_ref,
                       WITH_HINT(stage_hint));
@@ -10273,15 +10274,15 @@ build_lswitch_rport_arp_req_flow(
                       patch_op->cr_port->json_key);
         ds_clear(&actions);
         if (vector_len(&od->router_ports) != od->nbs->n_ports) {
-            ds_put_format(&actions, "clone {outport = %s; output; }; "
+            ds_put_format(&actions, "clone {__outport = %"PRIu32"; output; }; "
                                     "outport = \""MC_UNKNOWN"\"; output;",
-                          patch_op->cr_port->json_key);
+                          patch_op->cr_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                           ds_cstr(&match), ds_cstr(&actions), lflow_ref,
                           WITH_HINT(stage_hint));
         } else {
-            ds_put_format(&actions, "outport = %s; output;",
-                          patch_op->cr_port->json_key);
+            ds_put_format(&actions, "__outport = %"PRIu32"; output;",
+                          patch_op->cr_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                           ds_cstr(&match), ds_cstr(&actions), lflow_ref,
                           WITH_HINT(stage_hint));
