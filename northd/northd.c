@@ -13602,10 +13602,10 @@ build_ecmp_route_flow(struct lflow_table *lflows,
         }
         ds_put_format(&actions,
                       "; eth.src = %s; "
-                      "outport = %s; "
+                      "__outport = %"PRIu32"; "
                       REGBIT_NEXTHOP_IS_IPV4" = %d; ",
                       route->out_port->lrp_networks.ea_s,
-                      route->out_port->json_key,
+                      route->out_port->tunnel_key,
                       is_ipv4_nexthop);
         if (route->ecmp_symmetric_reply) {
             ds_put_cstr(&actions, REGBIT_NEEDS_ECMP_STATEFUL_COMMIT " = 1; ");
