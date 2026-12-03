@@ -17529,9 +17529,9 @@ build_lrouter_ipv4_default_ttl_expired_flows(
                       "icmp4.type = 11; /* Time exceeded */ "
                       "icmp4.code = 0; /* TTL exceeded in transit */ "
                       "ip4.dst = ip4.src; ip4.src = %s; ip.ttl = 254; "
-                      "outport = %s; flags.loopback = 1; output; };",
+                      "__outport = %"PRIu32"; flags.loopback = 1; output; };",
                       op->lrp_networks.ea_s,
-                      op->lrp_networks.ipv4_addrs[i].addr_s, op->json_key);
+                      op->lrp_networks.ipv4_addrs[i].addr_s, op->tunnel_key);
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 31,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
@@ -17561,9 +17561,9 @@ build_lrouter_ipv4_default_ttl_expired_flows(
                   "icmp4.type = 11; /* Time exceeded */ "
                   "icmp4.code = 0; /* TTL exceeded in transit */ "
                   "ip4.dst = ip4.src; ip4.src = %s; ip.ttl = 254; "
-                  "outport = %s; flags.loopback = 1; output; };",
+                  "__outport = %"PRIu32"; flags.loopback = 1; output; };",
                   op->lrp_networks.ea_s, op->lrp_networks.ipv4_addrs[0].addr_s,
-                  op->json_key);
+                  op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 30,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
                   WITH_INPORT_KEY(op->tunnel_key),
@@ -17607,9 +17607,9 @@ build_lrouter_ipv6_default_ttl_expired_flows(
                       "ip6.dst = ip6.src; ip6.src = %s; ip.ttl = 254; "
                       "icmp6.type = 3; /* Time exceeded */ "
                       "icmp6.code = 0; /* TTL exceeded in transit */ "
-                      "outport = %s; flags.loopback = 1; output; };",
+                      "__outport = %"PRIu32"; flags.loopback = 1; output; };",
                       op->lrp_networks.ea_s,
-                      op->lrp_networks.ipv6_addrs[i].addr_s, op->json_key);
+                      op->lrp_networks.ipv6_addrs[i].addr_s, op->tunnel_key);
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 31,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
@@ -17639,9 +17639,9 @@ build_lrouter_ipv6_default_ttl_expired_flows(
                   "ip6.dst = ip6.src; ip6.src = %s; "
                   "ip.ttl = 254; icmp6.type = 3; /* Time exceeded */ "
                   "icmp6.code = 0; /* TTL exceeded in transit */ "
-                  "outport = %s; flags.loopback = 1; output; };",
+                  "__outport = %"PRIu32"; flags.loopback = 1; output; };",
                   op->lrp_networks.ea_s, op->lrp_networks.ipv6_addrs[0].addr_s,
-                  op->json_key);
+                  op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 30,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
                   WITH_INPORT_KEY(op->tunnel_key),
