@@ -16564,19 +16564,22 @@ check ovn-nbctl --wait=sb set logical_router_port lr-ls options:routing-protocol
 check ovn-nbctl --wait=sb set logical_router_port lr-ls options:routing-protocols=BGP
 
 # Check that BGP control plane traffic is redirected "lsp-bgp"
-AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep -E "tcp.dst == 179|tcp.src == 179" | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && tcp.dst == 179), action=(outport = "lsp-bgp"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && tcp.src == 179), action=(outport = "lsp-bgp"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && tcp.dst == 179), action=(outport = "lsp-bgp"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && tcp.src == 179), action=(outport = "lsp-bgp"; output;)
+AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep -E "tcp.dst == 179|tcp.src == 179" |
+    ovn_name_lflow_ports lsp-bgp | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && tcp.dst == 179), action=(__outport = "lsp-bgp"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && tcp.src == 179), action=(__outport = "lsp-bgp"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && tcp.dst == 179), action=(__outport = "lsp-bgp"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && tcp.src == 179), action=(__outport = "lsp-bgp"; output;)
 ])
 
 # Check that ARP/ND traffic is cloned to the "lsp-bgp"
-AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep "arp.op == 2 && arp.tpa == 172.16.1.1" | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(arp.op == 2 && arp.tpa == 172.16.1.1), action=(clone { outport = "lsp-bgp"; output; }; outport = "ls-lr"; output;)
+AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep "arp.op == 2 && arp.tpa == 172.16.1.1" |
+    ovn_name_lflow_ports lsp-bgp ls-lr | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(arp.op == 2 && arp.tpa == 172.16.1.1), action=(clone { __outport = "lsp-bgp"; output; }; __outport = "ls-lr"; output;)
 ])
-AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep "ip6.dst == .* && nd_na" | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && nd_na), action=(clone { outport = "lsp-bgp"; output; }; outport = "ls-lr"; output;)
+AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep "ip6.dst == .* && nd_na" |
+    ovn_name_lflow_ports lsp-bgp ls-lr | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && nd_na), action=(clone { __outport = "lsp-bgp"; output; }; __outport = "ls-lr"; output;)
 ])
 
 # Check that at this point no BFD redirecting is present
@@ -16586,11 +16589,12 @@ check_no_bfd_redirect
 check ovn-nbctl --wait=sb set logical_router_port lr-ls options:routing-protocols=BGP,BFD
 
 # Check that BFD traffic is redirected to "lsp-bgp"
-AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep -E "udp.dst == 3784|udp.src == 3784" | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.dst == 3784), action=(outport = "lsp-bgp"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.src == 3784), action=(outport = "lsp-bgp"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.dst == 3784), action=(outport = "lsp-bgp"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.src == 3784), action=(outport = "lsp-bgp"; output;)
+AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep -E "udp.dst == 3784|udp.src == 3784" |
+    ovn_name_lflow_ports lsp-bgp | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.dst == 3784), action=(__outport = "lsp-bgp"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.src == 3784), action=(__outport = "lsp-bgp"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.dst == 3784), action=(__outport = "lsp-bgp"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.src == 3784), action=(__outport = "lsp-bgp"; output;)
 ])
 
 
@@ -16605,11 +16609,12 @@ AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_check_port_sec | grep "priority=8
 # Add OVN BFD static routes and check the BFD control packets are properly
 # cloned and redirected to "lsp-bgp".
 check ovn-nbctl --wait=sb --bfd lr-route-add lr 100.0.0.0/8 172.16.1.2 lr-ls
-AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep -E "udp.dst == 3784|udp.src == 3784" | ovn_strip_lflows], [0], [dnl
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.dst == 3784), action=(clone { outport = "lsp-bgp"; output; }; outport = "ls-lr"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.src == 3784), action=(clone { outport = "lsp-bgp"; output; }; outport = "ls-lr"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.dst == 3784), action=(clone { outport = "lsp-bgp"; output; }; outport = "ls-lr"; output;)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.src == 3784), action=(clone { outport = "lsp-bgp"; output; }; outport = "ls-lr"; output;)
+AT_CHECK([ovn-sbctl dump-flows ls | grep ls_in_l2_lkup | grep -E "udp.dst == 3784|udp.src == 3784" |
+    ovn_name_lflow_ports lsp-bgp ls-lr | ovn_strip_lflows], [0], [dnl
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.dst == 3784), action=(clone { __outport = "lsp-bgp"; output; }; __outport = "ls-lr"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip4.dst == 172.16.1.1 && udp.src == 3784), action=(clone { __outport = "lsp-bgp"; output; }; __outport = "ls-lr"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.dst == 3784), action=(clone { __outport = "lsp-bgp"; output; }; __outport = "ls-lr"; output;)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(ip6.dst == fe80::ac:10ff:fe01:1 && udp.src == 3784), action=(clone { __outport = "lsp-bgp"; output; }; __outport = "ls-lr"; output;)
 ])
 
 # Remove 'bgp-redirect' option from LRP and check that rules are removed
@@ -17694,7 +17699,8 @@ ordinary_key=$(fetch_column Port_Binding tunnel_key logical_port=ordinary-port)
 AT_CHECK([grep lr_in_larger_pkts lflows | grep -q "__inport == $rp1_key && __outport == $rp2_key &&"])
 AT_CHECK([grep lr_in_larger_pkts lflows | grep -q "__inport == $rp2_key &&"], [1])
 AT_CHECK([ovn-sbctl lflow-list ordinary | grep lr_in_admission | grep -Eq "__inport == $ordinary_key( |\))"])
-AT_CHECK([ovn-sbctl lflow-list ls2 | grep ls_in_l2_lkup | grep 'tcp.dst == 179' | grep -q 'outport = "routing-daemon"'])
+AT_CHECK([ovn-sbctl lflow-list ls2 | grep ls_in_l2_lkup | grep 'tcp.dst == 179' |
+    ovn_name_lflow_ports routing-daemon | grep -q '__outport = "routing-daemon";'])
 CHECK_NO_CHANGE_AFTER_RECOMPUTE
 
 dnl Remote LRPs can also supply neighbor resolution flows on a peer router.
