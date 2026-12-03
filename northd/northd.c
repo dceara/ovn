@@ -13688,12 +13688,12 @@ add_route(struct lflow_table *lflows, const struct ovn_datapath *od,
         }
         ds_put_format(&common_actions,
                       "; eth.src = %s; "
-                      "outport = %s; "
+                      "__outport = %"PRIu32"; "
                       "flags.loopback = 1; "
                       REGBIT_NEXTHOP_IS_IPV4" = %d; "
                       "next;",
                       op->lrp_networks.ea_s,
-                      op->json_key,
+                      op->tunnel_key,
                       is_ipv4_nexthop);
         ds_put_format(&actions, "ip.ttl--; %s", ds_cstr(&common_actions));
     }
