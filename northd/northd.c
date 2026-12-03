@@ -15087,8 +15087,8 @@ build_lrouter_icmp_packet_toobig_admin_flows(
                   " flags.tunnel_rx == 1",
                   op->nbrp->mac, op->cr_port->json_key);
     ds_clear(actions);
-    ds_put_format(actions, "outport <-> inport; inport = %s; next;",
-                  op->json_key);
+    ds_put_format(actions, "outport <-> inport; __inport = %"PRIu32"; next;",
+                  op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ADMISSION, 120,
                   ds_cstr(match), ds_cstr(actions), lflow_ref);
 }
