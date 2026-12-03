@@ -11992,9 +11992,9 @@ build_lswitch_ip_unicast_lookup(struct ovn_port *op,
     bool lsp_enabled = lsp_is_enabled(op->nbsp);
     const char *action = lsp_enabled
                          ? ((lsp_clone_to_unknown && op->od->has_unknown)
-                         ? "clone {outport = %s; output; };"
+                         ? "clone {__outport = %"PRIu32"; output; };"
                            "outport = \""MC_UNKNOWN "\"; output;"
-                         : "outport = %s; output;")
+                         : "__outport = %"PRIu32"; output;")
                          : debug_drop_action();
 
     if (lsp_is_router(op->nbsp) && op->peer && op->peer->nbrp) {
@@ -12034,7 +12034,7 @@ build_lswitch_ip_unicast_lookup(struct ovn_port *op,
              * the DGP's MAC are sent to the chassis where the DGP resides.
              * */
             ds_clear(actions);
-            ds_put_format(actions, action, op->cr_port->json_key);
+            ds_put_format(actions, action, op->cr_port->tunnel_key);
 
             struct ds m = DS_EMPTY_INITIALIZER;
             ds_put_format(&m, "eth.dst == %s && !is_chassis_resident(%s)",
@@ -12050,13 +12050,13 @@ build_lswitch_ip_unicast_lookup(struct ovn_port *op,
         }
 
         ds_clear(actions);
-        ds_put_format(actions, action, op->json_key);
+        ds_put_format(actions, action, op->tunnel_key);
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_LKUP, 50, ds_cstr(match),
                       ds_cstr(actions), op->lflow_ref,
                       WITH_HINT(&op->nbsp->header_));
     } else {
         ds_clear(actions);
-        ds_put_format(actions, action, op->json_key);
+        ds_put_format(actions, action, op->tunnel_key);
         for (size_t i = 0; i < op->n_lsp_addrs; i++) {
             ds_clear(match);
             ds_put_format(match, "eth.dst == %s", op->lsp_addrs[i].ea_s);

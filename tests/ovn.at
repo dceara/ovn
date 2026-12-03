@@ -13906,7 +13906,8 @@ check ovn-nbctl lsp-add-localnet-port outside ln-outside phys
 
 AS_BOX([Verify logical flow to set outport to rp-foo])
 OVS_WAIT_UNTIL([test 1 = `ovn-sbctl dump-flows foo | grep ls_in_l2_lkup | \
-grep rp-foo | grep -v is_chassis_resident | grep priority=50 -c`])
+    ovn_name_lflow_ports rp-foo | grep -F '__outport = "rp-foo";' |
+    grep -v is_chassis_resident | grep priority=50 -c`])
 
 AS_BOX([Set the option 'reside-on-redirect-chassis' for foo])
 check ovn-nbctl set logical_router_port foo options:reside-on-redirect-chassis=true
@@ -13916,7 +13917,8 @@ check ovn-nbctl --wait=hv sync
 AS_BOX([Verify logical flow to set outport to rp-foo with is_chassis_redirect])
 OVS_WAIT_UNTIL([ovn-sbctl dump-flows foo > sbflows
     test 1 = `grep ls_in_l2_lkup sbflows | \
-        grep rp-foo | grep is_chassis_resident | grep priority=50 -c`])
+        ovn_name_lflow_ports rp-foo | grep -F '__outport = "rp-foo";' |
+        grep is_chassis_resident | grep priority=50 -c`])
 AT_CAPTURE_FILE([sbflows])
 
 (echo "---------NB dump-----"
@@ -36400,10 +36402,10 @@ flags.loopback = 1; output; };)
 AT_CHECK([ovn-sbctl dump-flows |
           grep ls_in_l2_lkup |
           grep "${arp_proxy_ls2[[0]]}" |
-          ovn_strip_lflows], [0], [dnl
+          ovn_name_lflow_ports rp-ls2 | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_l2_lkup      ), priority=50   , dnl
 match=(eth.dst == { 00:00:00:02:02:f1, 00:00:00:01:02:f2 }), dnl
-action=(outport = "rp-ls2"; output;)
+action=(__outport = "rp-ls2"; output;)
 ])
 
 # LR admission lflows
