@@ -20075,14 +20075,14 @@ consider_network_function_inline(struct lflow_table *lflows,
     ds_clear(&action);
     if (ingress) {
         ds_put_format(&action, "nf_learn_orig_inport(ipv6 = false); "
-                               "outport = %s; output;",
-                      redirect_port->json_key);
+                               "__outport = %"PRIu32"; output;",
+                      redirect_port->tunnel_key);
     } else {
         ds_put_format(&action, "nf_learn_orig_inport(ipv6 = false); "
-                               "outport = %s; "
+                               "__outport = %"PRIu32"; "
                                REGBIT_NF_EGRESS_LOOPBACK" = 1; "
                                "next(pipeline=ingress, table=%d);",
-                      redirect_port->json_key,
+                      redirect_port->tunnel_key,
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
     ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
@@ -20094,14 +20094,14 @@ consider_network_function_inline(struct lflow_table *lflows,
     ds_clear(&action);
     if (ingress) {
         ds_put_format(&action, "nf_learn_orig_inport(ipv6 = true); "
-                               "outport = %s; output;",
-                      redirect_port->json_key);
+                               "__outport = %"PRIu32"; output;",
+                      redirect_port->tunnel_key);
     } else {
         ds_put_format(&action, "nf_learn_orig_inport(ipv6 = true); "
-                               "outport = %s; "
+                               "__outport = %"PRIu32"; "
                                REGBIT_NF_EGRESS_LOOPBACK" = 1; "
                                "next(pipeline=ingress, table=%d);",
-                      redirect_port->json_key,
+                      redirect_port->tunnel_key,
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
     ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
@@ -20126,14 +20126,14 @@ consider_network_function_inline(struct lflow_table *lflows,
      * from the CT label. The output action sends the packet out.
      */
     if (ingress) {
-        ds_put_format(&action, "outport = %s; "
+        ds_put_format(&action, "__outport = %"PRIu32"; "
                                REGBIT_NF_EGRESS_LOOPBACK" = 1; "
                                "next(pipeline=ingress, table=%d);",
-                      reverse_redirect_port->json_key,
+                      reverse_redirect_port->tunnel_key,
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     } else {
-        ds_put_format(&action, "outport = %s; output;",
-                      reverse_redirect_port->json_key);
+        ds_put_format(&action, "__outport = %"PRIu32"; output;",
+                      reverse_redirect_port->tunnel_key);
     }
     ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
                           REGBIT_NF_ORIG_DIR" == 0 && "
