@@ -10749,9 +10749,13 @@ build_lswitch_dhcp_relay_flows(struct ovn_port *op,
         "udp.src == 68 && udp.dst == 67",
         op->tunnel_key, op->lsp_addrs[0].ea_s,
         lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
-    ds_put_format(actions,
-                  "eth.dst = %s; outport = %s; next; /* DHCP_RELAY_REQ */",
-                  rp->lrp_networks.ea_s, sp->json_key);
+    ds_put_format(actions, "eth.dst = %s; ", rp->lrp_networks.ea_s);
+    if (sp->od == op->od) {
+        ds_put_format(actions, "__outport = %"PRIu32"; ", sp->tunnel_key);
+    } else {
+        ds_put_format(actions, "outport = %s; ", sp->json_key);
+    }
+    ds_put_cstr(actions, "next; /* DHCP_RELAY_REQ */");
     ovn_lflow_add(lflows, op->od,
                   S_SWITCH_IN_L2_LKUP, 100,
                   ds_cstr(match),
