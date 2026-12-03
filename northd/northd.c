@@ -16523,7 +16523,8 @@ build_arp_resolve_flows_for_lrp(struct ovn_port *op,
 
 static void
 build_routing_protocols_redirect_rule__(
-        const char *s_addr, const char *redirect_port_name, int protocol_port,
+        const char *s_addr, const struct ovn_port *redirect_port,
+        int protocol_port,
         const char *proto, bool is_ipv6, struct ovn_port *ls_peer,
         struct lflow_table *lflows, struct ds *match, struct ds *actions,
         struct lflow_ref *lflow_ref, bool clone)
@@ -16532,12 +16533,12 @@ build_routing_protocols_redirect_rule__(
     ds_clear(actions);
     if (clone) {
         ds_put_format(actions,
-                      "clone { outport = \"%s\"; output; }; "
-                      "outport = %s; output;",
-                      redirect_port_name, ls_peer->json_key);
+                      "clone { __outport = %"PRIu32"; output; }; "
+                      "__outport = %"PRIu32"; output;",
+                      redirect_port->tunnel_key, ls_peer->tunnel_key);
     } else {
-        ds_put_format(actions, "outport = \"%s\"; output;",
-                      redirect_port_name);
+        ds_put_format(actions, "__outport = %"PRIu32"; output;",
+                      redirect_port->tunnel_key);
     }
 
     /* Redirect packets in the input pipeline destined for LR's IP
@@ -16564,20 +16565,21 @@ build_routing_protocols_redirect_rule__(
 
 static void
 apply_routing_protocols_redirect__(
-        const char *s_addr, const char *redirect_port_name, int protocol_flags,
+        const char *s_addr, const struct ovn_port *redirect_port,
+        int protocol_flags,
         bool is_ipv6, struct ovn_port *ls_peer, struct lflow_table *lflows,
         struct ds *match, struct ds *actions, struct lflow_ref *lflow_ref,
         bool clone_bfd_traffic)
 {
     if (protocol_flags & REDIRECT_BGP) {
-        build_routing_protocols_redirect_rule__(s_addr, redirect_port_name,
+        build_routing_protocols_redirect_rule__(s_addr, redirect_port,
                                                 179, "tcp", is_ipv6, ls_peer,
                                                 lflows, match, actions,
                                                 lflow_ref, false);
     }
 
     if (protocol_flags & REDIRECT_BFD) {
-        build_routing_protocols_redirect_rule__(s_addr, redirect_port_name,
+        build_routing_protocols_redirect_rule__(s_addr, redirect_port,
                                                 3784, "udp", is_ipv6, ls_peer,
                                                 lflows, match, actions,
                                                 lflow_ref, clone_bfd_traffic);
@@ -16587,9 +16589,9 @@ apply_routing_protocols_redirect__(
      * special consideration needs to be given to the signaling protocols. */
     ds_clear(actions);
     ds_put_format(actions,
-                 "clone { outport = \"%s\"; output; }; "
-                 "outport = %s; output;",
-                  redirect_port_name, ls_peer->json_key);
+                 "clone { __outport = %"PRIu32"; output; }; "
+                 "__outport = %"PRIu32"; output;",
+                  redirect_port->tunnel_key, ls_peer->tunnel_key);
     if (is_ipv6) {
         /* Ensure that redirect port receives copy of NA messages destined to
          * its IP.*/
@@ -16714,14 +16716,14 @@ build_lrouter_routing_protocol_redirect(
      * option.*/
     for (size_t i = 0; i < op->lrp_networks.n_ipv4_addrs; i++) {
         const char *ip_s = op->lrp_networks.ipv4_addrs[i].addr_s;
-        apply_routing_protocols_redirect__(ip_s, redirect_port_name,
+        apply_routing_protocols_redirect__(ip_s, lsp_in_peer,
                                            redirected_protocols, false,
                                            op->peer, lflows, match, actions,
                                            lflow_ref, clone_bfd_traffic);
     }
     for (size_t i = 0; i < op->lrp_networks.n_ipv6_addrs; i++) {
         const char *ip_s = op->lrp_networks.ipv6_addrs[i].addr_s;
-        apply_routing_protocols_redirect__(ip_s, redirect_port_name,
+        apply_routing_protocols_redirect__(ip_s, lsp_in_peer,
                                            redirected_protocols, true,
                                            op->peer, lflows, match, actions,
                                            lflow_ref, clone_bfd_traffic);
