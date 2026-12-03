@@ -12087,7 +12087,7 @@ build_lswitch_ip_unicast_lookup_for_nats(
                            &lr_stateful_rec->nbr_uuid));
 
     const char *action = lsp_is_enabled(op->nbsp) ?
-                         "outport = %s; output;" :
+                         "__outport = %"PRIu32"; output;" :
                          debug_drop_action();
     struct eth_addr mac;
 
@@ -12108,7 +12108,7 @@ build_lswitch_ip_unicast_lookup_for_nats(
                           nat->nb->logical_port);
 
             ds_clear(actions);
-            ds_put_format(actions, action, op->json_key);
+            ds_put_format(actions, action, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_LKUP, 50,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
                           WITH_HINT(&op->nbsp->header_));
