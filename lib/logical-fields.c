@@ -80,6 +80,12 @@ ovn_init_symtab(struct shash *symtab)
     expr_symtab_add_string(symtab, "inport", MFF_LOG_INPORT, NULL);
     expr_symtab_add_string(symtab, "outport", MFF_LOG_OUTPORT, NULL);
 
+    /* TODO(FDP-4744): Add a typed port-key operand for inport and outport
+     * (e.g., inport == port_key(42)).  Have ovn-controller track the
+     * datapath and port key for each such operand, including operands in
+     * disjunctions, so the tags are optional locality hints.  Keep the
+     * operand distinct from raw register tests such as the EVPN bit. */
+
     /* Also register the inport/outport backing registers as numeric fields
      * so that predicates can reference specific bits (e.g., the EVPN key
      * indicator at bit 31). */
