@@ -20318,13 +20318,13 @@ consider_network_function_vtap(struct lflow_table *lflows,
      * the egress pipeline processing.
      */
     if (ingress) {
-        ds_put_format(&action, "clone {outport = %s; output;}; next;",
-                      input_port->json_key);
+        ds_put_format(&action, "clone {__outport = %"PRIu32"; output;}; next;",
+                      input_port->tunnel_key);
     } else {
-        ds_put_format(&action, "clone {outport = %s; "
+        ds_put_format(&action, "clone {__outport = %"PRIu32"; "
                       REGBIT_NF_EGRESS_LOOPBACK" = 1; "
                       "next(pipeline=ingress, table=%d);}; next;",
-                      input_port->json_key,
+                      input_port->tunnel_key,
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
     ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
@@ -20354,14 +20354,14 @@ consider_network_function_vtap(struct lflow_table *lflows,
      * ingress pipeline.
      */
     if (ingress) {
-        ds_put_format(&action, "clone {outport = %s; "
+        ds_put_format(&action, "clone {__outport = %"PRIu32"; "
                       REGBIT_NF_EGRESS_LOOPBACK" = 1; "
                       "next(pipeline=ingress, table=%d);}; next;",
-                      input_port->json_key,
+                      input_port->tunnel_key,
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     } else {
-        ds_put_format(&action, "clone {outport = %s; output;}; next;",
-                      input_port->json_key);
+        ds_put_format(&action, "clone {__outport = %"PRIu32"; output;}; next;",
+                      input_port->tunnel_key);
     }
     ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
                  REGBIT_NF_ORIG_DIR" == 0 && "
