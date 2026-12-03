@@ -17814,8 +17814,8 @@ build_dhcp_relay_flows_for_lrouter_port(struct ovn_port *op,
         server_ip_str, lrp_ipv4_addr->addr_s);
     ds_put_format(actions,
                   "ip4.src = %s; udp.dst = 68; "
-                  "outport = %s; output; /* DHCP_RELAY_RESP */",
-                  lrp_ipv4_addr->addr_s, op->json_key);
+                  "__outport = %"PRIu32"; output; /* DHCP_RELAY_RESP */",
+                  lrp_ipv4_addr->addr_s, op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_DHCP_RELAY_RESP, 100,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
                   WITH_HINT(&op->nbrp->header_));
