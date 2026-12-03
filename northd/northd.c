@@ -16841,7 +16841,8 @@ build_gateway_redirect_flows_for_lrouter(
         ds_clear(match);
         ds_put_format(match, "__outport == %"PRIu32, dgp->tunnel_key);
         ds_clear(actions);
-        ds_put_format(actions, "outport = %s; next;", dgp->cr_port->json_key);
+        ds_put_format(actions, "__outport = %"PRIu32"; next;",
+                      dgp->cr_port->tunnel_key);
         ovn_lflow_add(lflows, od, S_ROUTER_IN_GW_REDIRECT, 50, ds_cstr(match),
                       ds_cstr(actions), lflow_ref,
                       WITH_OUTPORT_KEY(dgp->tunnel_key),
