@@ -12586,7 +12586,7 @@ build_routing_policy_flow(struct lflow_table *lflows, struct ovn_datapath *od,
         ds_put_format(&actions, "%s = %s; "
                       "%s = %s; "
                       "eth.src = %s; "
-                      "outport = %s; "
+                      "__outport = %"PRIu32"; "
                       "flags.loopback = 1; "
                       REG_ECMP_GROUP_ID" = 0; "
                       REGBIT_NEXTHOP_IS_IPV4" = %d; "
@@ -12596,7 +12596,7 @@ build_routing_policy_flow(struct lflow_table *lflows, struct ovn_datapath *od,
                       is_ipv4 ? REG_SRC_IPV4 : REG_SRC_IPV6,
                       lrp_addr_s,
                       out_port->lrp_networks.ea_s,
-                      out_port->json_key,
+                      out_port->tunnel_key,
                       is_ipv4);
     } else if (!strcmp(rule->action, "jump")) {
         ds_put_format(&actions, REG_POLICY_CHAIN_ID
@@ -12681,7 +12681,7 @@ build_ecmp_routing_policy_flows(struct lflow_table *lflows,
         ds_put_format(&actions, "%s = %s; "
                       "%s = %s; "
                       "eth.src = %s; "
-                      "outport = %s; "
+                      "__outport = %"PRIu32"; "
                       "flags.loopback = 1; "
                       REGBIT_NEXTHOP_IS_IPV4" = %d; "
                       "next;",
@@ -12690,7 +12690,7 @@ build_ecmp_routing_policy_flows(struct lflow_table *lflows,
                       is_ipv4 ? REG_SRC_IPV4 : REG_SRC_IPV6,
                       lrp_addr_s,
                       out_port->lrp_networks.ea_s,
-                      out_port->json_key,
+                      out_port->tunnel_key,
                       is_ipv4);
 
         ds_clear(&match);
