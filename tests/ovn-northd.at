@@ -14848,7 +14848,8 @@ check ovn-nbctl --wait=sb sync
 dhcp_relay_flows() {
     {
         grep 'lr_.*DHCP_RELAY_' lflows | ovn_name_lflow_ports lrp1
-        grep 'ls_.*DHCP_RELAY_' lflows | ovn_name_lflow_ports ls0-port1
+        grep 'ls_.*DHCP_RELAY_' lflows |
+            ovn_name_lflow_ports ls0-port1 lrp1-attachment
     } | ovn_strip_lflows
 }
 
@@ -14863,7 +14864,7 @@ AT_CHECK([dhcp_relay_flows], [0], [dnl
   table=??(lr_in_dhcp_relay_resp_chk), priority=100  , match=(ip4.src == 172.16.1.1 && ip4.dst == 192.168.1.1 && udp.src == 67 && udp.dst == 67), action=(reg2 = ip4.dst; reg9[[8]] = dhcp_relay_resp_chk(192.168.1.1, 172.16.1.1); next; /* DHCP_RELAY_RESP */)
   table=??(lr_in_ip_input     ), priority=110  , match=(__inport == "lrp1" && ip4.src == {0.0.0.0, 192.168.1.0/24} && ip4.dst == 255.255.255.255 && ip.frag == 0 && udp.src == 68 && udp.dst == 67), action=(reg9[[7]] = dhcp_relay_req_chk(192.168.1.1, 172.16.1.1);next; /* DHCP_RELAY_REQ */)
   table=??(lr_in_ip_input     ), priority=110  , match=(ip4.src == 172.16.1.1 && ip4.dst == 192.168.1.1 && ip.frag == 0 && udp.src == 67 && udp.dst == 67), action=(next; /* DHCP_RELAY_RESP */)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 192.168.1.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 192.168.1.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; __outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
 ])
 
 # Set invalid dhcp_relay_port in ls0
@@ -14920,7 +14921,7 @@ AT_CHECK([dhcp_relay_flows], [0], [dnl
   table=??(lr_in_dhcp_relay_resp_chk), priority=100  , match=(ip4.src == 172.16.1.1 && ip4.dst == 10.0.0.1 && udp.src == 67 && udp.dst == 67), action=(reg2 = ip4.dst; reg9[[8]] = dhcp_relay_resp_chk(10.0.0.1, 172.16.1.1); next; /* DHCP_RELAY_RESP */)
   table=??(lr_in_ip_input     ), priority=110  , match=(__inport == "lrp1" && ip4.src == {0.0.0.0, 10.0.0.0/24} && ip4.dst == 255.255.255.255 && ip.frag == 0 && udp.src == 68 && udp.dst == 67), action=(reg9[[7]] = dhcp_relay_req_chk(10.0.0.1, 172.16.1.1);next; /* DHCP_RELAY_REQ */)
   table=??(lr_in_ip_input     ), priority=110  , match=(ip4.src == 172.16.1.1 && ip4.dst == 10.0.0.1 && ip.frag == 0 && udp.src == 67 && udp.dst == 67), action=(next; /* DHCP_RELAY_RESP */)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 10.0.0.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 10.0.0.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; __outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
 ])
 
 # Pin the DHCPv4 primary IP via options:dhcpv4_primary_ip.  Every DHCP
@@ -14939,7 +14940,7 @@ AT_CHECK([dhcp_relay_flows], [0], [dnl
   table=??(lr_in_dhcp_relay_resp_chk), priority=100  , match=(ip4.src == 172.16.1.1 && ip4.dst == 192.168.1.1 && udp.src == 67 && udp.dst == 67), action=(reg2 = ip4.dst; reg9[[8]] = dhcp_relay_resp_chk(192.168.1.1, 172.16.1.1); next; /* DHCP_RELAY_RESP */)
   table=??(lr_in_ip_input     ), priority=110  , match=(__inport == "lrp1" && ip4.src == {0.0.0.0, 192.168.1.0/24} && ip4.dst == 255.255.255.255 && ip.frag == 0 && udp.src == 68 && udp.dst == 67), action=(reg9[[7]] = dhcp_relay_req_chk(192.168.1.1, 172.16.1.1);next; /* DHCP_RELAY_REQ */)
   table=??(lr_in_ip_input     ), priority=110  , match=(ip4.src == 172.16.1.1 && ip4.dst == 192.168.1.1 && ip.frag == 0 && udp.src == 67 && udp.dst == 67), action=(next; /* DHCP_RELAY_RESP */)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 192.168.1.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 192.168.1.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; __outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
 ])
 
 # Setting options:dhcpv4_primary_ip to an address that does not belong
@@ -14973,7 +14974,7 @@ AT_CHECK([dhcp_relay_flows], [0], [dnl
   table=??(lr_in_dhcp_relay_resp_chk), priority=100  , match=(ip4.src == 172.16.1.1 && ip4.dst == 10.0.0.1 && udp.src == 67 && udp.dst == 67), action=(reg2 = ip4.dst; reg9[[8]] = dhcp_relay_resp_chk(10.0.0.1, 172.16.1.1); next; /* DHCP_RELAY_RESP */)
   table=??(lr_in_ip_input     ), priority=110  , match=(__inport == "lrp1" && ip4.src == {0.0.0.0, 10.0.0.0/24} && ip4.dst == 255.255.255.255 && ip.frag == 0 && udp.src == 68 && udp.dst == 67), action=(reg9[[7]] = dhcp_relay_req_chk(10.0.0.1, 172.16.1.1);next; /* DHCP_RELAY_REQ */)
   table=??(lr_in_ip_input     ), priority=110  , match=(ip4.src == 172.16.1.1 && ip4.dst == 10.0.0.1 && ip.frag == 0 && udp.src == 67 && udp.dst == 67), action=(next; /* DHCP_RELAY_RESP */)
-  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 10.0.0.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
+  table=??(ls_in_l2_lkup      ), priority=100  , match=(__inport == "ls0-port1" && eth.src == 02:00:00:00:00:10 && ip4.src == {0.0.0.0, 10.0.0.0/24} && ip4.dst == 255.255.255.255 && udp.src == 68 && udp.dst == 67), action=(eth.dst = 02:00:00:00:00:01; __outport = "lrp1-attachment"; next; /* DHCP_RELAY_REQ */)
 ])
 
 OVN_CLEANUP_NORTHD
