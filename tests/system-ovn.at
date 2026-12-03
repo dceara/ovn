@@ -17149,8 +17149,8 @@ check ovn-appctl inc-engine/recompute
 
 # Skip ls-join in flows comparison between I+P and recompute, because R2 has multiple DGPs.
 # This causes the following flows in sb
-# table=xx(ls_in_l2_lkup      ), priority=80   , match=(flags[1] == 0 && arp.op == 1 && arp.tpa == 10.42.10.10), action=(outport = "lsp-join-to-r2"; output;)
-# table=xx(ls_in_l2_lkup      ), priority=80   , match=(flags[1] == 0 && arp.op == 1 && arp.tpa == 10.42.10.10), action=(outport = "lsp-join-to-r2-dgw2"; output;)
+# In ls_in_l2_lkup, priority-80 ARP request flows for 10.42.10.10 set
+# __outport to the keys of lsp-join-to-r2 and lsp-join-to-r2-dgw2.
 OVN_CLEANUP_CONTROLLER([hv1], [], [], [ls-join])
 
 # Ensure system resources are cleaned up.
