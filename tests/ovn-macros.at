@@ -1502,6 +1502,8 @@ ovn_strip_lflows() {
 
 # Render numeric port operands symbolically for comparisons against snapshots.
 # Pass only ports from the datapath whose flows are being compared.
+# TODO(FDP-4744): Fix this helper in the FDB learning conversion so named
+# operands use the string fields inport and outport.
 ovn_name_lflow_ports() {
     local port key substitutions=
     for port; do
