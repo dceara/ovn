@@ -4031,15 +4031,15 @@ OVN_POPULATE_ARP
 
 ovn_as az1
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows > az1/sbflows
+ovn-sbctl --raw dump-flows > az1/sbflows
 
 ovn_as az2
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows > az2/sbflows
+ovn-sbctl --raw dump-flows > az2/sbflows
 
 ovn_as az3
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows > az3/sbflows
+ovn-sbctl --raw dump-flows > az3/sbflows
 
 dnl Check that FDB learning is enabled for remote ports in the egress pipeline.
 ovn_as az1
@@ -6377,9 +6377,9 @@ Route Table table2:
 
 AZF1="az1/az1_flow.txt"
 AZF2="az2/az2_flow.txt"
-ovn_as az1 ovn-sbctl lflow-list rt1 |
+ovn_as az1 ovn-sbctl --raw lflow-list rt1 |
     ovn_as az1 ovn_name_lflow_ports rtb-1 rtb-2 subnet-A subnet-B > $AZF1
-ovn_as az2 ovn-sbctl lflow-list rt1 |
+ovn_as az2 ovn-sbctl --raw lflow-list rt1 |
     ovn_as az2 ovn_name_lflow_ports rtb-1 rtb-2 subnet-C subnet-D > $AZF2
 
 VA1=$(grep "ip_routing_pre.*rtb-1" $AZF1 | sed -n 's/.*reg7 = \([[0-9]]*\).*/\1/p')

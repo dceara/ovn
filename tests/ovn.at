@@ -4837,7 +4837,7 @@ echo $response >> 3.expected
 # First ensure basic flow contents are as we expect.
 AT_CHECK([ovn-sbctl lflow-list lsw0 | grep 'reg0[\[14\]]' | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_arp_rsp      ), priority=65535, match=(reg0[[14]] == 1 && (arp || nd_ns)), action=(flags.loopback = 1; next;)
-  table=??(ls_in_check_port_sec), priority=70   , match=(__inport == 42), action=(reg0[[14]] = 1; next(pipeline=ingress, table=??);)
+  table=??(ls_in_check_port_sec), priority=70   , match=(inport == "lp-vtep"), action=(reg0[[14]] = 1; next(pipeline=ingress, table=??);)
   table=??(ls_in_hairpin      ), priority=1000 , match=(reg0[[14]] == 1), action=(next(pipeline=ingress, table=??);)
   table=??(ls_in_hairpin      ), priority=2000 , match=(reg0[[14]] == 1 && is_chassis_resident("cr-lrp1")), action=(next;)
   table=??(ls_in_hairpin      ), priority=2000 , match=(reg0[[14]] == 1 && is_chassis_resident("cr-lrp2")), action=(next;)
@@ -19616,7 +19616,7 @@ hv3_uuid=$(fetch_column sb:Chassis _uuid name=hv3)
 check_column "$hv3_uuid" sb:Port_Binding chassis logical_port=mp-ls1-ls2-lp2
 
 port_key=$(fetch_column sb:Port_Binding tunnel_key logical_port=ls1-lp1)
-AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
+AT_CHECK_UNQUOTED([ovn-sbctl --raw lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_mirror       ), priority=100  , match=(__inport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); next;)
   table=??(ls_out_mirror      ), priority=0    , match=(1), action=(output;)
@@ -19668,7 +19668,7 @@ ovn-sbctl list port_b
 
 check_row_count Port_Binding 0 logical_port=mp-ls1-ls2-lp2
 
-AT_CHECK([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
+AT_CHECK([ovn-sbctl --raw lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_mirror      ), priority=0    , match=(1), action=(output;)
 ])
@@ -19701,7 +19701,7 @@ check ovn-nbctl lsp-attach-mirror ls1-lp1 mirror0
 check ovn-nbctl mirror-rule-add mirror0 200 '1' skip
 check ovn-nbctl --wait=hv sync
 
-AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror | ovn_strip_lflows], [0], [dnl
+AT_CHECK_UNQUOTED([ovn-sbctl --raw lflow-list ls1 | grep mirror | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_mirror       ), priority=100  , match=(__inport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); next;)
   table=??(ls_in_mirror       ), priority=300  , match=(__inport == $port_key && (1)), action=(next;)
@@ -19711,7 +19711,7 @@ AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror | ovn_strip_lflows], [
 ])
 
 mirror_key0=$(fetch_column sb:Port_Binding tunnel_key logical_port=mp-ls1-ls2-lp2)
-AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
+AT_CHECK_UNQUOTED([ovn-sbctl --raw lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
   table=??(ls_out_pre_acl     ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == \$svc_monitor_mac), action=(next;)
   table=??(ls_out_pre_acl     ), priority=65535, match=(__outport == $mirror_key0), action=(next(pipeline=egress, table=??);)
@@ -19719,7 +19719,7 @@ AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lf
 
 # Check target port deletion.
 check ovn-nbctl --wait=sb lsp-del ls2-lp2
-AT_CHECK([ovn-sbctl lflow-list ls1 | grep mirror | ovn_strip_lflows], [0], [dnl
+AT_CHECK([ovn-sbctl --raw lflow-list ls1 | grep mirror | ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_mirror      ), priority=0    , match=(1), action=(output;)
 ])
@@ -19739,7 +19739,7 @@ OVN_CHECK_PACKETS([hv3/vif1-tx.pcap], [expected])
 check ovn-nbctl mirror-rule-add mirror0 300 'udp.dst == 4369' mirror
 check ovn-nbctl --wait=hv sync
 
-AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
+AT_CHECK_UNQUOTED([ovn-sbctl --raw lflow-list ls1 | grep mirror| ovn_strip_lflows], [0], [dnl
   table=??(ls_in_mirror       ), priority=0    , match=(1), action=(next;)
   table=??(ls_in_mirror       ), priority=100  , match=(__inport == $port_key), action=(mirror("mp-ls1-ls2-lp2"); next;)
   table=??(ls_in_mirror       ), priority=300  , match=(__inport == $port_key && (1)), action=(next;)
@@ -19751,7 +19751,7 @@ AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep mirror| ovn_strip_lflows], [0
 ])
 
 mirror_key0=$(fetch_column sb:Port_Binding tunnel_key logical_port=mp-ls1-ls2-lp2)
-AT_CHECK_UNQUOTED([ovn-sbctl lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
+AT_CHECK_UNQUOTED([ovn-sbctl --raw lflow-list ls1 | grep ls_out_pre_acl | ovn_strip_lflows], [0], [dnl
   table=??(ls_out_pre_acl     ), priority=0    , match=(1), action=(next;)
   table=??(ls_out_pre_acl     ), priority=110  , match=(eth.src == \$svc_monitor_mac), action=(next;)
   table=??(ls_out_pre_acl     ), priority=65535, match=(__outport == $mirror_key0), action=(next(pipeline=egress, table=??);)
@@ -24019,7 +24019,7 @@ ip_input=$(ovn-debug lflow-stage-to-oftable lr_in_ip_input)
 # Check that logical flows are added for sw0-vir/sw0vir6 in lsp_in_arp_rsp pipeline
 # with bind_vport action.
 
-ovn-sbctl dump-flows sw0 > sw0-flows
+ovn-sbctl --raw dump-flows sw0 > sw0-flows
 AT_CAPTURE_FILE([sw0-flows])
 
 AT_CHECK([grep ls_in_arp_rsp sw0-flows | grep bind_vport |
@@ -24032,7 +24032,7 @@ AT_CHECK([grep ls_in_arp_rsp sw0-flows | grep bind_vport |
   table=??(ls_in_arp_rsp      ), priority=100  , match=(__inport == "sw0-p3" && ((nd_ns && ip6.dst == {1000::61d1, ff02::1:ff00:61d1} && nd.target == 1000::61d1) ||(nd_na && nd.target == 1000::61d1))), action=(bind_vport("sw0-vir6", inport); next;)
 ])
 
-ovn-sbctl dump-flows lr0 > lr0-flows
+ovn-sbctl --raw dump-flows lr0 > lr0-flows
 AT_CAPTURE_FILE([lr0-flows])
 
 hv1_ch_uuid=`ovn-sbctl --bare --columns _uuid find chassis name="hv1"`
@@ -24112,7 +24112,7 @@ check_row_count Port_Binding 1 logical_port=sw0-vir6 virtual_parent=sw0-p1
 wait_for_ports_up sw0-vir6
 check ovn-nbctl --wait=hv sync
 
-ovn-sbctl dump-flows lr0 > lr0-flows2
+ovn-sbctl --raw dump-flows lr0 > lr0-flows2
 AT_CAPTURE_FILE([lr0-flows2])
 
 # hv1 should add the flow for the ACL with is_chassis_redirect check for sw0-vir and
@@ -24243,7 +24243,7 @@ logical_port=sw0-vir) = xsw0-p3])
 wait_for_ports_up sw0-vir
 
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows lr0 > lr0-flows3
+ovn-sbctl --raw dump-flows lr0 > lr0-flows3
 AT_CAPTURE_FILE([lr0-flows3])
 cp ovn-sb/ovn-sb.db lr0-flows3.db
 
@@ -24273,7 +24273,7 @@ logical_port=sw0-vir) = xsw0-p2])
 wait_for_ports_up sw0-vir
 
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows lr0 > lr0-flows4
+ovn-sbctl --raw dump-flows lr0 > lr0-flows4
 AT_CAPTURE_FILE([lr0-flows4])
 
 # hv2 should add the flow for the ACL with is_chassis_redirect check for sw0-vir and
@@ -24303,7 +24303,7 @@ logical_port=sw0-vir) = xsw0-p1])
 wait_for_ports_up sw0-vir
 
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows lr0 > lr0-flows5
+ovn-sbctl --raw dump-flows lr0 > lr0-flows5
 AT_CAPTURE_FILE([lr0-flows5])
 
 # hv1 should add the flow for the ACL with is_chassis_redirect check for sw0-vir and
@@ -24326,7 +24326,7 @@ logical_port=sw0-vir) = x])
 wait_row_count nb:Logical_Switch_Port 1 up=false name=sw0-vir
 
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows lr0 > lr0-flows6
+ovn-sbctl --raw dump-flows lr0 > lr0-flows6
 AT_CAPTURE_FILE([lr0-flows6])
 
 # hv1 should remove the flow for the ACL with is_chassis_redirect check for sw0-vir and
@@ -24355,7 +24355,7 @@ logical_port=sw0-vir) = xsw0-p2])
 wait_for_ports_up sw0-vir
 
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows lr0 > lr0-flows7
+ovn-sbctl --raw dump-flows lr0 > lr0-flows7
 AT_CAPTURE_FILE([lr0-flows7])
 
 # hv2 should add the flow for the ACL with is_chassis_redirect check for sw0-vir and
@@ -24379,7 +24379,7 @@ wait_row_count nb:Logical_Switch_Port 1 up=false name=sw0-vir
 check ovn-nbctl --wait=hv remove logical_switch_port sw0-vir options virtual-ip
 check ovn-nbctl --wait=hv remove logical_switch_port sw0-vir6 options virtual-ip
 
-ovn-sbctl dump-flows sw0 > sw0-flows2
+ovn-sbctl --raw dump-flows sw0 > sw0-flows2
 AT_CAPTURE_FILE([sw0-flows2])
 AT_CHECK([grep ls_in_arp_rsp sw0-flows2 | grep bind_vport], [1])
 
@@ -24387,7 +24387,7 @@ AT_CHECK([grep ls_in_arp_rsp sw0-flows2 | grep bind_vport], [1])
 check ovn-nbctl --wait=hv set logical_switch_port sw0-vir options:virtual-ip=10.0.0.10
 
 check ovn-nbctl --wait=hv sync
-ovn-sbctl dump-flows sw0 > sw0-flows3
+ovn-sbctl --raw dump-flows sw0 > sw0-flows3
 AT_CAPTURE_FILE([sw0-flows3])
 AT_CHECK([grep ls_in_arp_rsp sw0-flows3 | grep bind_vport |
     ovn_name_lflow_ports sw0-p1 sw0-p3 | ovn_strip_lflows], [0], [dnl
@@ -24403,11 +24403,11 @@ check_virtual_offlows_not_present hv2
 check_virtual_offlows_not_present hv2
 
 check ovn-nbctl --wait=hv remove logical_switch_port sw0-vir options virtual-parents
-ovn-sbctl dump-flows sw0 > sw0-flows4
+ovn-sbctl --raw dump-flows sw0 > sw0-flows4
 AT_CAPTURE_FILE([sw0-flows4])
 AT_CHECK([grep ls_in_arp_rsp sw0-flows4 | grep bind_vport], [1])
 
-ovn-sbctl dump-flows lr0 > lr0-flows8
+ovn-sbctl --raw dump-flows lr0 > lr0-flows8
 AT_CAPTURE_FILE([lr0-flows8])
 
 # Delete sw0-vir and add again.
@@ -24425,7 +24425,7 @@ check ovn-nbctl --wait=hv sync
 # Check that logical flows are added for sw0-vir in lsp_in_arp_rsp pipeline
 # with bind_vport action.
 
-ovn-sbctl dump-flows sw0 > sw0-flows
+ovn-sbctl --raw dump-flows sw0 > sw0-flows
 AT_CAPTURE_FILE([sw0-flows])
 
 AT_CHECK([grep ls_in_arp_rsp sw0-flows | grep bind_vport |
@@ -24434,7 +24434,7 @@ AT_CHECK([grep ls_in_arp_rsp sw0-flows | grep bind_vport |
   table=??(ls_in_arp_rsp      ), priority=100  , match=(__inport == "sw0-p3" && ((arp.op == 1 && arp.spa == 10.0.0.10 && arp.tpa == 10.0.0.10) || (arp.op == 2 && arp.spa == 10.0.0.10))), action=(bind_vport("sw0-vir", inport); next;)
 ])
 
-ovn-sbctl dump-flows lr0 > lr0-flows
+ovn-sbctl --raw dump-flows lr0 > lr0-flows
 AT_CAPTURE_FILE([lr0-flows])
 
 OVN_CLEANUP([hv1], [hv2])
@@ -28533,9 +28533,9 @@ check test "$svc_mon_sw1_mac" = "$lrp_sw1_mac"
 
 # Verify priority 110 flows exist for punting health check replies to controller.
 AT_CAPTURE_FILE([sbflows1])
-ovn-sbctl dump-flows sw0 > sbflows1
+ovn-sbctl --raw dump-flows sw0 > sbflows1
 AT_CAPTURE_FILE([sbflows2])
-ovn-sbctl dump-flows sw1 > sbflows2
+ovn-sbctl --raw dump-flows sw1 > sbflows2
 
 ## TCP Load balancer health check flows.
 # TCP backend - verify flow matches on inport, destination IP, and TCP source port.
@@ -28683,9 +28683,9 @@ check test "$svc_mon_sw1_mac" = "$lrp_sw1_mac"
 
 # Verify priority 110 flows exist for punting health check replies to controller.
 AT_CAPTURE_FILE([sbflows1])
-ovn-sbctl dump-flows sw0 > sbflows1
+ovn-sbctl --raw dump-flows sw0 > sbflows1
 AT_CAPTURE_FILE([sbflows2])
-ovn-sbctl dump-flows sw1 > sbflows2
+ovn-sbctl --raw dump-flows sw1 > sbflows2
 
 ## TCP Load balancer health check flows.
 # TCP backend - verify flow matches on inport, destination IP, and TCP source port.
@@ -28712,9 +28712,9 @@ AT_CHECK([grep "priority=110" sbflows1 | grep "handle_svc_check" | \
 svc_monitor_mac=$(ovn-nbctl get NB_Global . options:svc_monitor_mac | sed 's/"//g')
 check test -n "$svc_monitor_mac"
 
-AT_CHECK([ovn-sbctl dump-flows sw0 | grep "nd.target == 2001::1" | \
+AT_CHECK([ovn-sbctl --raw dump-flows sw0 | grep "nd.target == 2001::1" | \
           grep "nd.tll = $svc_monitor_mac"], [1])
-AT_CHECK([ovn-sbctl dump-flows sw1 | grep "nd.target == 2002::1" | \
+AT_CHECK([ovn-sbctl --raw dump-flows sw1 | grep "nd.target == 2002::1" | \
           grep "nd.tll = $svc_monitor_mac"], [1])
 
 # Verify health check packets are sent with LRP MAC as source.
@@ -34626,7 +34626,7 @@ AS_BOX([Wait for all ports to be up])
 wait_for_ports_up
 
 # Check that there is put_fdb() flow added by ovn-northd for sw0-p1
-ovn-sbctl dump-flows sw0 > sw0flows
+ovn-sbctl --raw dump-flows sw0 > sw0flows
 AT_CAPTURE_FILE([sw0flows])
 
 AT_CHECK([grep "ls_in_lookup_fdb" sw0flows |
@@ -36343,11 +36343,11 @@ check ovn-nbctl --wait=hv add Logical_Switch_Port rp-ls1 \
 options arp_proxy="$arp_proxy_ls1_option"
 check ovn-nbctl --wait=hv add Logical_Switch_Port rp-ls2 \
 options arp_proxy="$arp_proxy_ls2_option"
-ovn-sbctl dump-flows > sbflows
+ovn-sbctl --raw dump-flows > sbflows
 AT_CAPTURE_FILE([sbflows])
 
 # IPv4 LS1 Responder lflows
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep ls_in_arp_rsp |
           grep "${arp_proxy_ls1[[1]]}" |
           ovn_strip_lflows], [0], [dnl
@@ -36359,7 +36359,7 @@ arp.tpa <-> arp.spa; outport = inport; flags.loopback = 1; output;)
 ])
 
 # IPv6 LS1 Responder lflows
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep ls_in_arp_rsp |
           grep "${arp_proxy_ls1[[3]]}" |
           ovn_strip_lflows], [0], [dnl
@@ -36373,7 +36373,7 @@ flags.loopback = 1; output; };)
 ])
 
 # IPv4 LS2 Responder lflows
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep ls_in_arp_rsp |
           grep "${arp_proxy_ls2[[2]]}" |
           ovn_strip_lflows], [0], [dnl
@@ -36385,7 +36385,7 @@ arp.tpa <-> arp.spa; outport = inport; flags.loopback = 1; output;)
 ])
 
 # IPv4 LS2 Responder lflows
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep ls_in_arp_rsp |
           grep "${arp_proxy_ls2[[4]]}" |
           ovn_strip_lflows], [0], [dnl
@@ -36399,7 +36399,7 @@ flags.loopback = 1; output; };)
 ])
 
 # L2 lookup lflows
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep ls_in_l2_lkup |
           grep "${arp_proxy_ls2[[0]]}" |
           ovn_name_lflow_ports rp-ls2 | ovn_strip_lflows], [0], [dnl
@@ -36409,7 +36409,7 @@ action=(__outport = "rp-ls2"; output;)
 ])
 
 # LR admission lflows
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep lr_in_admission |
           grep "${arp_proxy_ls2[[0]]}" |
           ovn_strip_lflows], [0], [dnl
@@ -36422,13 +36422,13 @@ __inport == 2), action=(xreg0[[0..47]] = 00:00:00:01:02:f2; next;)
 # Remove and check that the flows have been removed
 check ovn-nbctl --wait=hv remove Logical_Switch_Port rp-ls1 \
 options arp_proxy="$arp_proxy_ls1_option"
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep ls_in_arp_rsp |
           grep "${arp_proxy_ls1[[1]]}"], [1], [dnl
 ])
 check ovn-nbctl --wait=hv remove Logical_Switch_Port rp-ls2 \
 options arp_proxy="$arp_proxy_ls2_option"
-AT_CHECK([ovn-sbctl dump-flows |
+AT_CHECK([ovn-sbctl --raw dump-flows |
           grep ls_in_arp_rsp |
           grep "${arp_proxy_ls2[[2]]}"], [1], [dnl
 ])

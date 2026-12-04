@@ -3080,9 +3080,7 @@ tcp.flags = RST;
     </column>
 
     <column name="tags">
-      Key-value pairs that provide additional information to help
-      ovn-controller processing the logical flow. Below are the tags used
-      by ovn-controller.
+      Key-value pairs with additional information about the logical flow.
 
       <dl>
         <dt>in_out_port</dt>
@@ -3127,6 +3125,16 @@ tcp.flags = RST;
           the value as a nonzero unsigned decimal integer.  A flow can carry
           both <code>inport_key</code> and <code>outport_key</code>.
           <code>in_out_port</code> takes precedence over both when present.
+        </dd>
+        <dt>port_key_fields</dt>
+        <dd>
+          Indicates which columns contain whole-field equality tests or
+          assignments to decimal port keys using <code>__inport</code> or
+          <code>__outport</code>.  The value is <code>match</code>,
+          <code>actions</code>, or <code>both</code>.  Each such key in a
+          marked column refers to a <ref table="Port_Binding"
+          column="tunnel_key"/> in the datapath where the flow applies.
+          <code>ovn-sbctl</code> uses this tag to display port names.
         </dd>
       </dl>
     </column>

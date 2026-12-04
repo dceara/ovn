@@ -34,8 +34,10 @@
 #include "daemon.h"
 #include "dirs.h"
 #include "fatal-signal.h"
+#include "hash.h"
 #include "jsonrpc.h"
 #include "openvswitch/dynamic-string.h"
+#include "openvswitch/hmap.h"
 #include "openvswitch/json.h"
 #include "openvswitch/ofp-actions.h"
 #include "openvswitch/ofp-flow.h"
@@ -47,6 +49,7 @@
 #include "lib/ovn-util.h"
 #include "memory.h"
 #include "ovn-dbctl.h"
+#include "ovn/lex.h"
 #include "ovsdb-data.h"
 #include "ovsdb-idl.h"
 #include "openvswitch/poll-loop.h"
@@ -108,6 +111,7 @@ Port binding commands:\n\
 Logical flow commands:\n\
   lflow-list  [DATAPATH] [LFLOW...] list logical flows for DATAPATH\n\
   dump-flows  [DATAPATH] [LFLOW...] alias for lflow-list\n\
+  --raw                           show stored matches and actions\n\
   count-flows [DATAPATH]            count logical flows for DATAPATH\n\
 \n\
 Connection commands:\n\
@@ -353,6 +357,24 @@ find_port_binding(struct ctl_context *ctx, const char *name, bool must_exist)
 }
 
 static void
+pre_lflow_info(struct ctl_context *ctx)
+{
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_logical_datapath);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_logical_dp_group);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_pipeline);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_actions);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_priority);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_table_id);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_match);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_external_ids);
+
+    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_dp_group_col_datapaths);
+
+    ovsdb_idl_add_column(ctx->idl, &sbrec_datapath_binding_col_external_ids);
+    ovsdb_idl_add_column(ctx->idl, &sbrec_datapath_binding_col_nb_uuid);
+}
+
+static void
 pre_get_info(struct ctl_context *ctx)
 {
     ovsdb_idl_add_column(ctx->idl, &sbrec_chassis_col_name);
@@ -370,19 +392,7 @@ pre_get_info(struct ctl_context *ctx)
     ovsdb_idl_add_column(ctx->idl, &sbrec_port_binding_col_up);
     ovsdb_idl_add_column(ctx->idl, &sbrec_port_binding_col_mirror_rules);
 
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_logical_datapath);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_logical_dp_group);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_pipeline);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_actions);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_priority);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_table_id);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_match);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_external_ids);
-
-    ovsdb_idl_add_column(ctx->idl, &sbrec_logical_dp_group_col_datapaths);
-
-    ovsdb_idl_add_column(ctx->idl, &sbrec_datapath_binding_col_external_ids);
-    ovsdb_idl_add_column(ctx->idl, &sbrec_datapath_binding_col_nb_uuid);
+    pre_lflow_info(ctx);
 
     ovsdb_idl_add_column(ctx->idl, &sbrec_ip_multicast_col_datapath);
     ovsdb_idl_add_column(ctx->idl, &sbrec_ip_multicast_col_seq_no);
@@ -404,6 +414,23 @@ pre_get_info(struct ctl_context *ctx)
     ovsdb_idl_add_column(ctx->idl, &sbrec_load_balancer_col_vips);
     ovsdb_idl_add_column(ctx->idl, &sbrec_load_balancer_col_name);
     ovsdb_idl_add_column(ctx->idl, &sbrec_load_balancer_col_protocol);
+}
+
+static void
+pre_lflow_list(struct ctl_context *ctx)
+{
+    if (shash_find(&ctx->options, "--vflows")) {
+        pre_get_info(ctx);
+    } else {
+        pre_lflow_info(ctx);
+    }
+
+    if (!shash_find(&ctx->options, "--raw")) {
+        ovsdb_idl_add_column(ctx->idl, &sbrec_logical_flow_col_tags);
+        ovsdb_idl_add_column(ctx->idl, &sbrec_port_binding_col_logical_port);
+        ovsdb_idl_add_column(ctx->idl, &sbrec_port_binding_col_tunnel_key);
+        ovsdb_idl_add_column(ctx->idl, &sbrec_port_binding_col_datapath);
+    }
 }
 
 static struct cmd_show_table cmd_show_tables[] = {
@@ -587,6 +614,28 @@ pipeline_encode(const char *pl)
 struct sbctl_lflow {
     const struct sbrec_logical_flow *lflow;
     const struct sbrec_datapath_binding *dp;
+    size_t port_key_ranges; /* Index of parse result, or SIZE_MAX. */
+};
+
+/* Replacement positions in the original match or action string. */
+struct sbctl_lflow_port_key {
+    const char *field;  /* Start of the numeric port field name. */
+    const char *value;  /* Start of the key literal. */
+    const char *end;    /* End of the key literal. */
+    int key;           /* Port tunnel key in the current datapath. */
+};
+
+/* Ranges in the replacement vector shared by all entries for one flow. */
+struct sbctl_lflow_port_key_ranges {
+    size_t start;   /* First match replacement. */
+    size_t actions; /* First action replacement. */
+    size_t end;     /* One past the last action replacement. */
+};
+
+/* Index entry for a Port_Binding by datapath and tunnel key. */
+struct sbctl_port_by_key {
+    struct hmap_node node;            /* Hash of datapath and tunnel key. */
+    const struct sbrec_port_binding *pb; /* Binding for this key. */
 };
 
 static int
@@ -965,13 +1014,158 @@ cmd_lflow_list_load_balancers(struct ctl_context *ctx, struct vconn *vconn,
 static void
 sbctl_lflow_add(struct vector *lflows,
                 const struct sbrec_logical_flow *lflow,
-                const struct sbrec_datapath_binding *dp)
+                const struct sbrec_datapath_binding *dp,
+                size_t port_key_ranges)
 {
     struct sbctl_lflow sbctl_lflow = (struct sbctl_lflow) {
         .lflow = lflow,
         .dp = dp,
+        .port_key_ranges = port_key_ranges,
     };
     vector_push(lflows, &sbctl_lflow);
+}
+
+/* Narrow the lexer scan to a port comparison or assignment. */
+static void
+sbctl_lflow_scan_port_keys(const char *text, bool actions, struct vector *keys)
+{
+    size_t first = vector_len(keys);
+    enum lex_type op = actions ? LEX_T_EQUALS : LEX_T_EQ;
+    enum lex_type prev = LEX_T_END;
+    struct lexer lexer;
+    lexer_init(&lexer, text);
+    lexer_get(&lexer);
+
+    while (lexer.token.type != LEX_T_END && lexer.token.type != LEX_T_ERROR) {
+        bool at_start = prev == LEX_T_END;
+        if (actions) {
+            at_start |= prev == LEX_T_LCURLY || prev == LEX_T_SEMICOLON;
+        } else {
+            at_start |= prev == LEX_T_LPAREN || prev == LEX_T_LOG_AND
+                        || prev == LEX_T_LOG_OR;
+        }
+
+        if (!at_start || lexer.token.type != LEX_T_ID
+            || (strcmp(lexer.token.s, "__inport")
+                && strcmp(lexer.token.s, "__outport"))) {
+            prev = lexer.token.type;
+            lexer_get(&lexer);
+            continue;
+        }
+
+        const char *field = lexer.start;
+        prev = LEX_T_ID;
+        lexer_get(&lexer);
+        if (!lexer_match(&lexer, op)) {
+            continue;
+        }
+
+        prev = op;
+        struct sbctl_lflow_port_key key = {
+            .field = field,
+            .value = lexer.start,
+            .end = lexer.input,
+        };
+        if (!lexer_get_int(&lexer, &key.key)) {
+            continue;
+        }
+        prev = LEX_T_INTEGER;
+
+        enum lex_type next = lexer.token.type;
+        bool at_end = actions
+                      ? next == LEX_T_SEMICOLON
+                      : next == LEX_T_END || next == LEX_T_RPAREN
+                        || next == LEX_T_LOG_AND || next == LEX_T_LOG_OR;
+        if (at_end && key.key > 0) {
+            vector_push(keys, &key);
+        }
+    }
+
+    if (lexer.token.type == LEX_T_ERROR) {
+        vector_remove_block(keys, first, vector_len(keys));
+    }
+    lexer_destroy(&lexer);
+}
+
+/* Cache the replacements once before expanding the flow's datapath group. */
+static size_t
+sbctl_lflow_port_keys(const struct sbrec_logical_flow *lflow,
+                     struct vector *keys, struct vector *ranges)
+{
+    const char *fields = smap_get(&lflow->tags, "port_key_fields");
+    if (!fields) {
+        return SIZE_MAX;
+    }
+
+    bool both = !strcmp(fields, "both");
+    size_t start = vector_len(keys);
+    if (both || !strcmp(fields, "match")) {
+        sbctl_lflow_scan_port_keys(lflow->match, false, keys);
+    }
+    size_t actions = vector_len(keys);
+    if (both || !strcmp(fields, "actions")) {
+        sbctl_lflow_scan_port_keys(lflow->actions, true, keys);
+    }
+    size_t end = vector_len(keys);
+    if (start == end) {
+        return SIZE_MAX;
+    }
+
+    size_t index = vector_len(ranges);
+    struct sbctl_lflow_port_key_ranges range = {start, actions, end};
+    vector_push(ranges, &range);
+    return index;
+}
+
+static void
+sbctl_index_ports(struct ctl_context *ctx,
+                  const struct sbrec_datapath_binding *dp, struct hmap *ports)
+{
+    const struct sbrec_port_binding *pb;
+    SBREC_PORT_BINDING_FOR_EACH (pb, ctx->idl) {
+        if (dp && pb->datapath != dp) {
+            continue;
+        }
+
+        struct sbctl_port_by_key *entry = xmalloc(sizeof *entry);
+        entry->pb = pb;
+        hmap_insert(ports, &entry->node,
+                    hash_pointer(pb->datapath, pb->tunnel_key));
+    }
+}
+
+static const char *
+sbctl_port_name(const struct hmap *ports,
+                const struct sbrec_datapath_binding *dp, int key)
+{
+    const struct sbctl_port_by_key *entry;
+    HMAP_FOR_EACH_WITH_HASH (entry, node, hash_pointer(dp, key), ports) {
+        if (entry->pb->datapath == dp && entry->pb->tunnel_key == key) {
+            const char *name = entry->pb->logical_port;
+            return strcmp(name, "none") ? name : NULL;
+        }
+    }
+    return NULL;
+}
+
+/* Rewrite only the field and value tokens, keeping the surrounding text. */
+static void
+sbctl_put_lflow_text(struct ds *output, const char *text,
+                     const struct vector *keys, size_t start, size_t end,
+                     const struct hmap *ports,
+                     const struct sbrec_datapath_binding *dp)
+{
+    for (size_t i = start; i < end; i++) {
+        const struct sbctl_lflow_port_key *key = vector_get_ptr(keys, i);
+        const char *name = sbctl_port_name(ports, dp, key->key);
+        if (name) {
+            ds_put_buffer(output, text, key->field - text);
+            ds_put_buffer(output, key->field + 2, key->value - key->field - 2);
+            json_string_escape(name, output);
+            text = key->end;
+        }
+    }
+    ds_put_cstr(output, text);
 }
 
 static void
@@ -1055,9 +1249,14 @@ print_lflow_counters(struct vector *lflows, struct ds *s)
 static void
 cmd_lflow_list(struct ctl_context *ctx)
 {
-    const char *cmd = ctx->argv[0];
+    bool count = !strcmp(ctx->argv[0], "count-flows");
+    bool raw = count || shash_find(&ctx->options, "--raw");
     const struct sbrec_datapath_binding *datapath = NULL;
     struct vector lflows = VECTOR_EMPTY_INITIALIZER(struct sbctl_lflow);
+    struct vector keys = VECTOR_EMPTY_INITIALIZER(struct sbctl_lflow_port_key);
+    struct vector ranges = VECTOR_EMPTY_INITIALIZER(
+        struct sbctl_lflow_port_key_ranges);
+    struct hmap ports = HMAP_INITIALIZER(&ports);
 
     if (ctx->argc > 1) {
         const struct ovsdb_idl_row *row;
@@ -1073,7 +1272,7 @@ cmd_lflow_list(struct ctl_context *ctx)
         if (datapath) {
             ctx->argc--;
             ctx->argv++;
-        } else if (!strcmp(cmd, "count-flows")) {
+        } else if (count) {
             /* datapath is defined, but isn't found */
             print_lflow_counters(&lflows, &ctx->output);
             return;
@@ -1093,58 +1292,58 @@ cmd_lflow_list(struct ctl_context *ctx)
     bool stats = shash_find(&ctx->options, "--stats") != NULL;
 
     const struct sbrec_logical_flow *lflow;
-    const struct sbrec_logical_dp_group *dp_group;
     SBREC_LOGICAL_FLOW_FOR_EACH (lflow, ctx->idl) {
+        const struct sbrec_logical_dp_group *dp_group =
+            lflow->logical_dp_group;
         if (datapath
             && lflow->logical_datapath != datapath
-            && !datapath_group_contains_datapath(lflow->logical_dp_group,
-                                                 datapath)) {
+            && !datapath_group_contains_datapath(dp_group, datapath)) {
             continue;
         }
+        if (!lflow->logical_datapath
+            && (!dp_group || !dp_group->n_datapaths)) {
+            continue;
+        }
+
+        /* Apply the UUID filter before scanning or expanding the flow. */
+        size_t i;
+        for (i = 1; i < ctx->argc; i++) {
+            if (is_partial_uuid_match(&lflow->header_.uuid, ctx->argv[i])) {
+                break;
+            }
+        }
+        if (ctx->argc > 1 && i == ctx->argc) {
+            continue;
+        }
+
+        size_t range = raw ? SIZE_MAX
+                          : sbctl_lflow_port_keys(lflow, &keys, &ranges);
         if (datapath) {
-            sbctl_lflow_add(&lflows, lflow, datapath);
+            sbctl_lflow_add(&lflows, lflow, datapath, range);
             continue;
         }
         if (lflow->logical_datapath) {
-            sbctl_lflow_add(&lflows, lflow, lflow->logical_datapath);
+            sbctl_lflow_add(&lflows, lflow, lflow->logical_datapath, range);
         }
-        dp_group = lflow->logical_dp_group;
-        for (size_t i = 0; dp_group && i < dp_group->n_datapaths; i++) {
-            sbctl_lflow_add(&lflows, lflow, dp_group->datapaths[i]);
+        for (i = 0; dp_group && i < dp_group->n_datapaths; i++) {
+            sbctl_lflow_add(&lflows, lflow, dp_group->datapaths[i], range);
         }
     }
 
     vector_qsort(&lflows, sbctl_lflow_cmp);
 
-    if (!strcmp(cmd, "count-flows")) {
+    if (count) {
         print_lflow_counters(&lflows, &ctx->output);
         goto cleanup;
     }
 
     bool print_uuid = shash_find(&ctx->options, "--uuid") != NULL;
+    if (!vector_is_empty(&ranges)) {
+        sbctl_index_ports(ctx, datapath, &ports);
+    }
 
     const struct sbctl_lflow *curr, *prev = NULL;
     VECTOR_FOR_EACH_PTR (&lflows, curr) {
-        /* Figure out whether to print this particular flow.  By default, we
-         * print all flows, but if any UUIDs were listed on the command line
-         * then we only print the matching ones. */
-        bool include;
-        if (ctx->argc > 1) {
-            include = false;
-            for (size_t j = 1; j < ctx->argc; j++) {
-                if (is_partial_uuid_match(&curr->lflow->header_.uuid,
-                                          ctx->argv[j])) {
-                    include = true;
-                    break;
-                }
-            }
-        } else {
-            include = true;
-        }
-        if (!include) {
-            continue;
-        }
-
         /* Print a header line for this datapath or pipeline, if we haven't
          * already done so. */
         if (!prev
@@ -1155,22 +1354,29 @@ cmd_lflow_list(struct ctl_context *ctx)
         }
 
         /* Print the flow. */
+        const struct sbrec_logical_flow *flow = curr->lflow;
         ds_put_cstr(&ctx->output, "  ");
-        print_uuid_part(&curr->lflow->header_.uuid, print_uuid, &ctx->output);
-        /* TODO(FDP-4744): Prototype using the OVN lexer to find whole-field
-         * __inport and __outport operands with literal keys in matches (==)
-         * and actions (=).  Scan both without relying on tags and cache the
-         * replacement spans and keys once per logical flow.  Resolve names
-         * in the current datapath when printing.  Add --raw to bypass the
-         * scan and print the original Southbound match and action strings. */
+        print_uuid_part(&flow->header_.uuid, print_uuid, &ctx->output);
         ds_put_format(&ctx->output,
                       "table=%-2"PRId64"(%-19s), priority=%-5"PRId64
-                      ", match=(%s), action=(%s)\n",
-                      curr->lflow->table_id,
-                      smap_get_def(&curr->lflow->external_ids,
-                                   "stage-name", ""),
-                      curr->lflow->priority, curr->lflow->match,
-                      curr->lflow->actions);
+                      ", match=(",
+                      flow->table_id,
+                      smap_get_def(&flow->external_ids, "stage-name", ""),
+                      flow->priority);
+        if (curr->port_key_ranges == SIZE_MAX) {
+            ds_put_format(&ctx->output, "%s), action=(%s)\n",
+                          flow->match, flow->actions);
+        } else {
+            const struct sbctl_lflow_port_key_ranges *range =
+                vector_get_ptr(&ranges, curr->port_key_ranges);
+            sbctl_put_lflow_text(&ctx->output, flow->match, &keys,
+                                range->start, range->actions, &ports,
+                                curr->dp);
+            ds_put_cstr(&ctx->output, "), action=(");
+            sbctl_put_lflow_text(&ctx->output, flow->actions, &keys,
+                                range->actions, range->end, &ports, curr->dp);
+            ds_put_cstr(&ctx->output, ")\n");
+        }
         if (vconn) {
             sbctl_dump_openflow(vconn, &curr->lflow->header_.uuid, stats,
                                 &ctx->output);
@@ -1189,6 +1395,13 @@ cmd_lflow_list(struct ctl_context *ctx)
 
 cleanup:
     vconn_close(vconn);
+    struct sbctl_port_by_key *entry;
+    HMAP_FOR_EACH_POP (entry, node, &ports) {
+        free(entry);
+    }
+    hmap_destroy(&ports);
+    vector_destroy(&ranges);
+    vector_destroy(&keys);
     vector_destroy(&lflows);
 }
 
@@ -1540,14 +1753,14 @@ static const struct ctl_command_syntax sbctl_commands[] = {
 
     /* Logical flow commands */
     {"lflow-list", 0, INT_MAX, "[DATAPATH] [LFLOW...]",
-     pre_get_info, cmd_lflow_list, NULL,
-     "--uuid,--ovs?,--stats,--vflows?", RO},
+     pre_lflow_list, cmd_lflow_list, NULL,
+     "--uuid,--ovs?,--stats,--vflows?,--raw", RO},
     {"dump-flows", 0, INT_MAX, "[DATAPATH] [LFLOW...]",
-     pre_get_info, cmd_lflow_list, NULL,
-     "--uuid,--ovs?,--stats,--vflows?",
+     pre_lflow_list, cmd_lflow_list, NULL,
+     "--uuid,--ovs?,--stats,--vflows?,--raw",
      RO}, /* Friendly alias for lflow-list */
     {"count-flows", 0, 1, "[DATAPATH]",
-     pre_get_info, cmd_lflow_list, NULL, "", RO},
+     pre_lflow_info, cmd_lflow_list, NULL, "", RO},
 
     /* IP multicast commands. */
     {"ip-multicast-flush", 0, 1, "SWITCH",

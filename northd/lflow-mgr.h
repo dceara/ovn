@@ -91,6 +91,7 @@ struct lflow_table_add_args {
     struct lflow_ref *lflow_ref;
     const char *where;
     bool acl_ct_translation;
+    bool port_key_actions; /* Assigns numeric port keys in actions. */
 };
 
 void lflow_table_add_lflow(struct lflow_table_add_args *args);
@@ -114,6 +115,8 @@ void lflow_table_add_lflow(struct lflow_table_add_args *args);
 /* The key must identify a required output port in each datapath.
  * Leave the name hint unset when supplying a key. */
 #define WITH_OUTPORT_KEY(KEY) .outport_key = (KEY)
+/* Use when actions assign a literal tunnel key to __inport or __outport. */
+#define WITH_PORT_KEY_ACTIONS(PRESENT) .port_key_actions = (PRESENT)
 #define WITH_CTRL_METER(CTRL_METER) .ctrl_meter = CTRL_METER
 #define WITH_DESC(FLOW_DESC) .flow_desc = FLOW_DESC
 
