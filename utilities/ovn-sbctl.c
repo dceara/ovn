@@ -1157,6 +1157,12 @@ cmd_lflow_list(struct ctl_context *ctx)
         /* Print the flow. */
         ds_put_cstr(&ctx->output, "  ");
         print_uuid_part(&curr->lflow->header_.uuid, print_uuid, &ctx->output);
+        /* TODO(FDP-4744): Prototype using the OVN lexer to find whole-field
+         * __inport and __outport operands with literal keys in matches (==)
+         * and actions (=).  Scan both without relying on tags and cache the
+         * replacement spans and keys once per logical flow.  Resolve names
+         * in the current datapath when printing.  Add --raw to bypass the
+         * scan and print the original Southbound match and action strings. */
         ds_put_format(&ctx->output,
                       "table=%-2"PRId64"(%-19s), priority=%-5"PRId64
                       ", match=(%s), action=(%s)\n",
