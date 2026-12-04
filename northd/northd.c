@@ -10253,6 +10253,7 @@ build_lswitch_rport_arp_req_flow(
                       patch_op->tunnel_key);
         ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                       ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true),
                       WITH_HINT(stage_hint));
         if (addr_family == AF_INET) {
             ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority + 10,
@@ -10265,6 +10266,7 @@ build_lswitch_rport_arp_req_flow(
                       patch_op->tunnel_key);
         ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                       ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true),
                       WITH_HINT(stage_hint));
     }
 
@@ -10279,12 +10281,14 @@ build_lswitch_rport_arp_req_flow(
                           patch_op->cr_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                           ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                          WITH_PORT_KEY_ACTIONS(true),
                           WITH_HINT(stage_hint));
         } else {
             ds_put_format(&actions, "__outport = %"PRIu32"; output;",
                           patch_op->cr_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, priority,
                           ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                          WITH_PORT_KEY_ACTIONS(true),
                           WITH_HINT(stage_hint));
         }
     }
@@ -10748,7 +10752,8 @@ build_lswitch_dhcp_relay_flows(struct ovn_port *op,
         op->tunnel_key, op->lsp_addrs[0].ea_s,
         lrp_ipv4_addr->network_s, lrp_ipv4_addr->plen);
     ds_put_format(actions, "eth.dst = %s; ", rp->lrp_networks.ea_s);
-    if (sp->od == op->od) {
+    bool same_datapath = sp->od == op->od;
+    if (same_datapath) {
         ds_put_format(actions, "__outport = %"PRIu32"; ", sp->tunnel_key);
     } else {
         ds_put_format(actions, "outport = %s; ", sp->json_key);
@@ -10759,6 +10764,7 @@ build_lswitch_dhcp_relay_flows(struct ovn_port *op,
                   ds_cstr(match),
                   ds_cstr(actions),
                   op->lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(same_datapath),
                   WITH_INPORT_KEY(op->tunnel_key),
                   WITH_HINT(&op->nbsp->header_));
     ds_clear(match);
@@ -12047,6 +12053,7 @@ build_lswitch_ip_unicast_lookup(struct ovn_port *op,
 
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_LKUP, 50, ds_cstr(&m),
                           ds_cstr(actions), op->lflow_ref,
+                          WITH_PORT_KEY_ACTIONS(lsp_enabled),
                           WITH_HINT(&op->nbsp->header_));
             ds_destroy(&m);
             ds_put_format(match, " && is_chassis_resident(%s)",
@@ -12057,6 +12064,7 @@ build_lswitch_ip_unicast_lookup(struct ovn_port *op,
         ds_put_format(actions, action, op->tunnel_key);
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_LKUP, 50, ds_cstr(match),
                       ds_cstr(actions), op->lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(lsp_enabled),
                       WITH_HINT(&op->nbsp->header_));
     } else {
         ds_clear(actions);
@@ -12067,6 +12075,7 @@ build_lswitch_ip_unicast_lookup(struct ovn_port *op,
 
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_LKUP, 50,
                           ds_cstr(match), ds_cstr(actions), op->lflow_ref,
+                          WITH_PORT_KEY_ACTIONS(lsp_enabled),
                           WITH_HINT(&op->nbsp->header_));
         }
     }
@@ -12090,7 +12099,8 @@ build_lswitch_ip_unicast_lookup_for_nats(
     ovs_assert(uuid_equals(&op->peer->od->nbr->header_.uuid,
                            &lr_stateful_rec->nbr_uuid));
 
-    const char *action = lsp_is_enabled(op->nbsp) ?
+    bool lsp_enabled = lsp_is_enabled(op->nbsp);
+    const char *action = lsp_enabled ?
                          "__outport = %"PRIu32"; output;" :
                          debug_drop_action();
     struct eth_addr mac;
@@ -12115,6 +12125,7 @@ build_lswitch_ip_unicast_lookup_for_nats(
             ds_put_format(actions, action, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_LKUP, 50,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_PORT_KEY_ACTIONS(lsp_enabled),
                           WITH_HINT(&op->nbsp->header_));
         }
     }
@@ -12560,8 +12571,9 @@ build_routing_policy_flow(struct lflow_table *lflows, struct ovn_datapath *od,
     const struct nbrec_logical_router_policy *rule = rp->rule;
     struct ds match = DS_EMPTY_INITIALIZER;
     struct ds actions = DS_EMPTY_INITIALIZER;
+    bool reroute = !strcmp(rule->action, "reroute");
 
-    if (!strcmp(rule->action, "reroute")) {
+    if (reroute) {
         ovs_assert(rule->n_nexthops <= 1);
 
         if (!rp->n_valid_nexthops) {
@@ -12622,6 +12634,7 @@ build_routing_policy_flow(struct lflow_table *lflows, struct ovn_datapath *od,
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_POLICY, rule->priority,
                  ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                 WITH_PORT_KEY_ACTIONS(reroute),
                  WITH_HINT(stage_hint));
     ds_destroy(&match);
     ds_destroy(&actions);
@@ -12699,6 +12712,7 @@ build_ecmp_routing_policy_flows(struct lflow_table *lflows,
                       ecmp_group_id, i + 1);
         ovn_lflow_add(lflows, od, S_ROUTER_IN_POLICY_ECMP, 100,
                       ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true),
                       WITH_HINT(&rule->header_));
     }
 
@@ -13447,7 +13461,9 @@ add_ecmp_symmetric_reply_flows(struct lflow_table *lflows,
     ds_put_format(&actions, "__outport = %"PRIu32"; next;",
                   out_port->tunnel_key);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_ROUTING, 10300, ds_cstr(&match),
-                  ds_cstr(&actions), lflow_ref, WITH_HINT(route->source_hint));
+                  ds_cstr(&actions), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true),
+                  WITH_HINT(route->source_hint));
 
     /* Egress reply traffic for symmetric ECMP routes skips router policies. */
     ovn_lflow_add(lflows, od, S_ROUTER_IN_POLICY, 65535, ds_cstr(&ecmp_reply),
@@ -13613,6 +13629,7 @@ build_ecmp_route_flow(struct lflow_table *lflows,
         ds_put_cstr(&actions, "next;");
         ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_ROUTING_ECMP, 100,
                       ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true),
                       WITH_HINT(route->source_hint));
     }
     sset_destroy(&visited_ports);
@@ -13700,6 +13717,7 @@ add_route(struct lflow_table *lflows, const struct ovn_datapath *od,
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_ROUTING, priority,
                   ds_cstr(&match), ds_cstr(&actions), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(!is_discard_route),
                   WITH_INPORT_KEY(op_inport ? op_inport->tunnel_key : 0),
                   WITH_HINT(stage_hint));
     if (op && !is_transit_router_port(op) &&
@@ -13714,6 +13732,7 @@ add_route(struct lflow_table *lflows, const struct ovn_datapath *od,
         ds_put_format(&match, " && udp.dst == 3784");
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_ROUTING, priority + 1,
                       ds_cstr(&match), ds_cstr(&common_actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(!is_discard_route),
                       WITH_INPORT_KEY(op->tunnel_key),
                       WITH_HINT(stage_hint));
     }
@@ -13913,6 +13932,7 @@ build_lrouter_flows_for_lb_stateless(struct lrouter_nat_lb_flows_ctx *ctx,
     ovn_lflow_add(ctx->lflows, od, S_ROUTER_IN_GW_REDIRECT, 200,
                   ds_cstr(ctx->undnat_match), ds_cstr(ctx->gw_redir_action),
                   lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true),
                   WITH_OUTPORT_KEY(dgp->tunnel_key),
                   WITH_HINT(&ctx->lb->nlb->header_));
     ds_truncate(ctx->undnat_match, undnat_match_len);
@@ -14035,6 +14055,7 @@ build_distr_lrouter_nat_flows_for_lb(struct lrouter_nat_lb_flows_ctx *ctx,
     ovn_lflow_add(ctx->lflows, od, S_ROUTER_IN_GW_REDIRECT, 200,
                   ds_cstr(ctx->undnat_match), ds_cstr(ctx->gw_redir_action),
                   lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true),
                   WITH_OUTPORT_KEY(dgp->tunnel_key),
                   WITH_HINT(&ctx->lb->nlb->header_));
     ds_truncate(ctx->undnat_match, undnat_match_len);
@@ -15095,7 +15116,8 @@ build_lrouter_icmp_packet_toobig_admin_flows(
     ds_put_format(actions, "outport <-> inport; __inport = %"PRIu32"; next;",
                   op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ADMISSION, 120,
-                  ds_cstr(match), ds_cstr(actions), lflow_ref);
+                  ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
 }
 
 static void
@@ -16550,7 +16572,8 @@ build_routing_protocols_redirect_rule__(
     ovn_lflow_add(lflows, ls_peer->od, S_SWITCH_IN_L2_LKUP, 100,
                   ds_cstr(match),
                   ds_cstr(actions),
-                  lflow_ref);
+                  lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
 
     /* To accomodate "peer" nature of the routing daemons, redirect also
      * replies to the daemons' client requests. */
@@ -16560,7 +16583,8 @@ build_routing_protocols_redirect_rule__(
     ovn_lflow_add(lflows, ls_peer->od, S_SWITCH_IN_L2_LKUP, 100,
                   ds_cstr(match),
                   ds_cstr(actions),
-                  lflow_ref);
+                  lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
 }
 
 static void
@@ -16600,7 +16624,8 @@ apply_routing_protocols_redirect__(
         ovn_lflow_add(lflows, ls_peer->od, S_SWITCH_IN_L2_LKUP, 100,
                       ds_cstr(match),
                       ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true));
     } else {
         /* Ensure that redirect port receives copy of ARP replies destined to
          * its IP */
@@ -16609,7 +16634,8 @@ apply_routing_protocols_redirect__(
         ovn_lflow_add(lflows, ls_peer->od, S_SWITCH_IN_L2_LKUP, 100,
                       ds_cstr(match),
                       ds_cstr(actions),
-                      lflow_ref);
+                      lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true));
     }
 }
 
@@ -17196,6 +17222,7 @@ build_gateway_redirect_flows_for_lrouter(
                       dgp->cr_port->tunnel_key);
         ovn_lflow_add(lflows, od, S_ROUTER_IN_GW_REDIRECT, 50, ds_cstr(match),
                       ds_cstr(actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true),
                       WITH_OUTPORT_KEY(dgp->tunnel_key),
                       WITH_HINT(stage_hint));
     }
@@ -17818,6 +17845,7 @@ build_dhcp_relay_flows_for_lrouter_port(struct ovn_port *op,
                   lrp_ipv4_addr->addr_s, op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_DHCP_RELAY_RESP, 100,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true),
                   WITH_HINT(&op->nbrp->header_));
 
     ds_clear(match);
@@ -17875,6 +17903,7 @@ build_lrouter_ipv4_default_ttl_expired_flows(
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 31,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true),
                       WITH_INPORT_KEY(op->tunnel_key),
                       WITH_CTRL_METER(copp_meter_get(COPP_ICMP4_ERR,
                                                      op->od->nbr->copp,
@@ -17906,6 +17935,7 @@ build_lrouter_ipv4_default_ttl_expired_flows(
                   op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 30,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true),
                   WITH_INPORT_KEY(op->tunnel_key),
                   WITH_CTRL_METER(copp_meter_get(COPP_ICMP4_ERR,
                                                  op->od->nbr->copp,
@@ -17953,6 +17983,7 @@ build_lrouter_ipv6_default_ttl_expired_flows(
 
         ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 31,
                       ds_cstr(match), ds_cstr(actions), lflow_ref,
+                      WITH_PORT_KEY_ACTIONS(true),
                       WITH_INPORT_KEY(op->tunnel_key),
                       WITH_CTRL_METER(copp_meter_get(COPP_ICMP6_ERR,
                                                      op->od->nbr->copp,
@@ -17984,6 +18015,7 @@ build_lrouter_ipv6_default_ttl_expired_flows(
                   op->tunnel_key);
     ovn_lflow_add(lflows, op->od, S_ROUTER_IN_IP_INPUT, 30,
                   ds_cstr(match), ds_cstr(actions), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true),
                   WITH_INPORT_KEY(op->tunnel_key),
                   WITH_CTRL_METER(copp_meter_get(COPP_ICMP6_ERR,
                                                  op->od->nbr->copp,
@@ -19049,6 +19081,7 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 mtu, l3dgw_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_PORT_KEY_ACTIONS(true),
                           WITH_INPORT_KEY(l3dgw_port->tunnel_key),
                           WITH_CTRL_METER(copp_meter_get(COPP_ICMP4_ERR,
                                                          od->nbr->copp,
@@ -19075,6 +19108,7 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 mtu, l3dgw_port->tunnel_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
                           ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          WITH_PORT_KEY_ACTIONS(true),
                           WITH_INPORT_KEY(l3dgw_port->tunnel_key),
                           WITH_CTRL_METER(copp_meter_get(COPP_ICMP6_ERR,
                                                          od->nbr->copp,
@@ -20427,7 +20461,8 @@ consider_network_function_inline(struct lflow_table *lflows,
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
     ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+                  ds_cstr(&action), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
     ds_truncate(&match, fwd_match_len);
 
     /* IPv6 redirect flow: learn original inport before redirect. */
@@ -20446,7 +20481,8 @@ consider_network_function_inline(struct lflow_table *lflows,
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
     ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+                  ds_cstr(&action), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
 
     ds_clear(&match);
     ds_clear(&action);
@@ -20481,7 +20517,8 @@ consider_network_function_inline(struct lflow_table *lflows,
                           "ct_label.nf_id == %"PRIu8,
                  (uint8_t) nf->id);
     ovn_lflow_add(lflows, od, rev_stage, 99, ds_cstr(&match), ds_cstr(&action),
-                  lflow_ref);
+                  lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
     ds_clear(&match);
     ds_clear(&action);
 
@@ -20672,7 +20709,8 @@ consider_network_function_vtap(struct lflow_table *lflows,
                   REGBIT_NF_ORIG_DIR" == 1 && "
                   REG_NF_ID " == %"PRIu8, (uint8_t) nf->id);
     ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+                  ds_cstr(&action), lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
     ds_clear(&match);
     ds_clear(&action);
 
@@ -20708,7 +20746,8 @@ consider_network_function_vtap(struct lflow_table *lflows,
                  REGBIT_NF_ORIG_DIR" == 0 && "
                  "ct_label.nf_id == %"PRIu8, (uint8_t) nf->id);
     ovn_lflow_add(lflows, od, rev_stage, 99, ds_cstr(&match), ds_cstr(&action),
-                  lflow_ref);
+                  lflow_ref,
+                  WITH_PORT_KEY_ACTIONS(true));
     ds_clear(&match);
     ds_clear(&action);
 
