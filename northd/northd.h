@@ -204,6 +204,7 @@ struct northd_data {
     struct hmap lb_datapaths_map;
     struct hmap lb_group_datapaths_map;
     struct sset svc_monitor_lsps;
+    struct sset nf_ports;
     struct hmap local_svc_monitors_map;
     struct hmapx monitored_ports_map;
 

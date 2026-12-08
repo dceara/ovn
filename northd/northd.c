@@ -5209,6 +5209,15 @@ ls_handle_lsp_changes(struct ovsdb_idl_txn *ovnsb_idl_txn,
         }
     }
 
+    const char *port_name;
+    SSET_FOR_EACH (port_name, &changed_port_keys) {
+        if (sset_contains(&nd->nf_ports, port_name)) {
+            /* Network function flows are owned by the switch stateful
+             * node. */
+            goto fail;
+        }
+    }
+
     /* Regenerate a virtual port's responder flows when a parent is
      * created, removed, or assigned a different port key. */
     if (!sset_is_empty(&changed_port_keys)) {
@@ -19776,12 +19785,14 @@ build_ls_stateful_flows(const struct ls_stateful_record *ls_stateful_rec,
  * packet then will be tunneled back to the source host. */
 static void
 build_lswitch_stateful_nf(struct ovn_port *op,
-                          struct ds *actions, struct ds *match,
+                          struct lflow_op_context *flow_ctx,
                           struct lflow_table *lflows,
                           struct lflow_ref *lflow_ref)
 {
-    ds_clear(actions);
-    ds_clear(match);
+    struct ds *actions = flow_ctx->actions;
+    struct ds *match = flow_ctx->match;
+
+    lflow_op_context_clear(flow_ctx);
 
     ds_put_cstr(actions,
                 "ct_commit { "
@@ -19790,15 +19801,14 @@ build_lswitch_stateful_nf(struct ovn_port *op,
                    "ct_label.acl_id = " REG_ACL_ID "; "
                    "ct_label.tun_if_id = " REG_TUN_OFPORT "; "
                 "}; next;");
-    ds_put_format(match, "outport == %s && " REGBIT_ACL_LABEL" == 0",
-                  op->json_key);
-    ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_STATEFUL, 120,
-                  ds_cstr(match), ds_cstr(actions), lflow_ref);
+    lflow_match_outport(flow_ctx, op->tunnel_key);
+    ds_put_cstr(match, " && "REGBIT_ACL_LABEL" == 0");
+    ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_STATEFUL, 120, ds_cstr(match),
+                  ds_cstr(actions), lflow_ref, WITH_CTX(flow_ctx));
 
-    ds_clear(actions);
-    ds_clear(match);
-    ds_put_format(match, "outport == %s && " REGBIT_ACL_LABEL" == 1",
-                  op->json_key);
+    lflow_op_context_clear(flow_ctx);
+    lflow_match_outport(flow_ctx, op->tunnel_key);
+    ds_put_cstr(match, " && "REGBIT_ACL_LABEL" == 1");
     ds_put_cstr(actions,
                 "ct_commit { "
                    "ct_mark.blocked = 0; "
@@ -19809,8 +19819,8 @@ build_lswitch_stateful_nf(struct ovn_port *op,
                    "ct_label.obs_point_id = " REG_OBS_POINT_ID_EST "; "
                    "ct_label.tun_if_id = " REG_TUN_OFPORT "; "
                 "}; next;");
-    ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_STATEFUL, 120,
-                  ds_cstr(match), ds_cstr(actions), lflow_ref);
+    ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_STATEFUL, 120, ds_cstr(match),
+                  ds_cstr(actions), lflow_ref, WITH_CTX(flow_ctx));
 }
 
 static bool
@@ -20030,7 +20040,9 @@ consider_network_function_inline(struct lflow_table *lflows,
                                  bool ingress, struct lflow_ref *lflow_ref)
 {
     struct ds match = DS_EMPTY_INITIALIZER;
-    struct ds action = DS_EMPTY_INITIALIZER;
+    struct ds actions = DS_EMPTY_INITIALIZER;
+    struct lflow_op_context flow_ctx =
+        LFLOW_OP_CONTEXT_INITIALIZER(&match, &actions);
     static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(1, 1);
 
     /* If NFG is in fail-open mode then, configure flows to with higher
@@ -20095,16 +20107,17 @@ consider_network_function_inline(struct lflow_table *lflows,
      * In the future, this stage will be extended to support network function
      * load balancing.
      */
-    ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
+    ds_put_format(flow_ctx.match, REGBIT_NF_ENABLED" == 1 && "
                           REGBIT_NF_ORIG_DIR" == 1 && "
                           REG_NF_GROUP_ID " == %"PRIu8,
                   (uint8_t) nfg->id);
-    ds_put_format(&action, REG_NF_ID" = %"PRIu8"; next;", (uint8_t) nf->id);
+    ds_put_format(flow_ctx.actions, REG_NF_ID" = %"PRIu8"; next;",
+                  (uint8_t) nf->id);
     ovn_lflow_add(lflows, od, ingress ? S_SWITCH_IN_PRE_NF
-                                      : S_SWITCH_OUT_PRE_NF,
-                  99, ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+                                      : S_SWITCH_OUT_PRE_NF, 99,
+                  ds_cstr(flow_ctx.match), ds_cstr(flow_ctx.actions),
+                  lflow_ref);
+    lflow_op_context_clear(&flow_ctx);
 
     /* Add forward flows for redirection:
      * Flows to handle request packets for new or existing connections.
@@ -20123,51 +20136,52 @@ consider_network_function_inline(struct lflow_table *lflows,
      * submits the packet back to ingress pipeline l2_lkup table. The l2_lkup
      * would skip mac based lookup as the NF_EGRESS_LOOPBACK is set.
      */
-    ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
+    ds_put_format(flow_ctx.match, REGBIT_NF_ENABLED" == 1 && "
                           REGBIT_NF_ORIG_DIR" == 1 && "
                           REG_NF_ID " == %"PRIu8,
                   (uint8_t) nf->id);
-    size_t fwd_match_len = match.length;
+    size_t fwd_match_len = flow_ctx.match->length;
 
     /* IPv4 redirect flow: learn original inport before redirect. */
-    ds_put_format(&match, " && ip4");
-    ds_clear(&action);
+    ds_put_format(flow_ctx.match, " && ip4");
+    lflow_op_context_clear_actions(&flow_ctx);
     if (ingress) {
-        ds_put_format(&action, "nf_learn_orig_inport(ipv6 = false); "
-                               "outport = %s; output;",
-                      redirect_port->json_key);
+        ds_put_cstr(flow_ctx.actions, "nf_learn_orig_inport(ipv6 = false); ");
+        lflow_action_set_outport(&flow_ctx, redirect_port->tunnel_key);
+        ds_put_cstr(flow_ctx.actions, " output;");
     } else {
-        ds_put_format(&action, "nf_learn_orig_inport(ipv6 = false); "
-                               "outport = %s; "
-                               REGBIT_NF_EGRESS_LOOPBACK" = 1; "
-                               "next(pipeline=ingress, table=%d);",
-                      redirect_port->json_key,
+        ds_put_cstr(flow_ctx.actions, "nf_learn_orig_inport(ipv6 = false); ");
+        lflow_action_set_outport(&flow_ctx, redirect_port->tunnel_key);
+        ds_put_format(flow_ctx.actions,
+                      " "
+                      REGBIT_NF_EGRESS_LOOPBACK
+                      " = 1; next(pipeline=ingress, table=%d);",
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
-    ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
-    ds_truncate(&match, fwd_match_len);
+    ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    ds_truncate(flow_ctx.match, fwd_match_len);
 
     /* IPv6 redirect flow: learn original inport before redirect. */
-    ds_put_format(&match, " && ip6");
-    ds_clear(&action);
+    ds_put_format(flow_ctx.match, " && ip6");
+    lflow_op_context_clear_actions(&flow_ctx);
     if (ingress) {
-        ds_put_format(&action, "nf_learn_orig_inport(ipv6 = true); "
-                               "outport = %s; output;",
-                      redirect_port->json_key);
+        ds_put_cstr(flow_ctx.actions, "nf_learn_orig_inport(ipv6 = true); ");
+        lflow_action_set_outport(&flow_ctx, redirect_port->tunnel_key);
+        ds_put_cstr(flow_ctx.actions, " output;");
     } else {
-        ds_put_format(&action, "nf_learn_orig_inport(ipv6 = true); "
-                               "outport = %s; "
-                               REGBIT_NF_EGRESS_LOOPBACK" = 1; "
-                               "next(pipeline=ingress, table=%d);",
-                      redirect_port->json_key,
+        ds_put_cstr(flow_ctx.actions, "nf_learn_orig_inport(ipv6 = true); ");
+        lflow_action_set_outport(&flow_ctx, redirect_port->tunnel_key);
+        ds_put_format(flow_ctx.actions,
+                      " "
+                      REGBIT_NF_EGRESS_LOOPBACK
+                      " = 1; next(pipeline=ingress, table=%d);",
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
-    ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+    ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
 
-    ds_clear(&match);
-    ds_clear(&action);
+    lflow_op_context_clear(&flow_ctx);
 
     /* Add reverse flows for redirection:
      * Flows to handle response packets for existing connections.
@@ -20185,93 +20199,91 @@ consider_network_function_inline(struct lflow_table *lflows,
      * from the CT label. The output action sends the packet out.
      */
     if (ingress) {
-        ds_put_format(&action, "outport = %s; "
-                               REGBIT_NF_EGRESS_LOOPBACK" = 1; "
-                               "next(pipeline=ingress, table=%d);",
-                      reverse_redirect_port->json_key,
+        lflow_action_set_outport(&flow_ctx, reverse_redirect_port->tunnel_key);
+        ds_put_format(flow_ctx.actions,
+                      " "
+                      REGBIT_NF_EGRESS_LOOPBACK
+                      " = 1; next(pipeline=ingress, table=%d);",
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     } else {
-        ds_put_format(&action, "outport = %s; output;",
-                      reverse_redirect_port->json_key);
+        lflow_action_set_outport(&flow_ctx, reverse_redirect_port->tunnel_key);
+        ds_put_cstr(flow_ctx.actions, " output;");
     }
-    ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
+    ds_put_format(flow_ctx.match, REGBIT_NF_ENABLED" == 1 && "
                           REGBIT_NF_ORIG_DIR" == 0 && "
                           "ct_label.nf_id == %"PRIu8,
                  (uint8_t) nf->id);
-    ovn_lflow_add(lflows, od, rev_stage, 99, ds_cstr(&match), ds_cstr(&action),
-                  lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    ovn_lflow_add(lflows, od, rev_stage, 99, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Priority 100 flow in in_nf:
      * Allow packets to go through if coming from network-function port as
      * we don't want the packets to be redirected again based on from-lport
      * match.
      */
-    ds_put_format(&match, "inport == %s", input_port->json_key);
-    ds_put_format(&action, REG_TUN_OFPORT" = ct_label.tun_if_id; next;");
-    ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
+    lflow_match_inport(&flow_ctx, input_port->tunnel_key);
+    ds_put_format(flow_ctx.actions,
+                  REG_TUN_OFPORT" = ct_label.tun_if_id; next;");
+    ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear_match(&flow_ctx);
 
-    ds_put_format(&match, "inport == %s", output_port->json_key);
-    ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    lflow_match_inport(&flow_ctx, output_port->tunnel_key);
+    ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Priority 100 flow in out_nf:
      * Allow packets to go through if outport is network-function port as
      * we don't want the packets to be redirected again based on to-lport
      * match.
      */
-    ds_put_format(&match, "outport == %s", input_port->json_key);
-    ds_put_format(&action, "next;");
-    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
+    lflow_match_outport(&flow_ctx, input_port->tunnel_key);
+    ds_put_format(flow_ctx.actions, "next;");
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear_match(&flow_ctx);
 
-    ds_put_format(&match, "outport == %s", output_port->json_key);
-    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    lflow_match_outport(&flow_ctx, output_port->tunnel_key);
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Post-NF Processing: Resumes pipeline after ls_out_nf to bypass
      * previously completed egress stages (e.g., conntrack). Uses priority
      * 115 in out_pre_acl to take precedence over priority-110 conntrack
      * skip flows, and calls nf_lookup_orig_inport() to identify loopback
      * packets returning on their original inport. */
-    ds_put_format(&match, "inport == %s", input_port->json_key);
-    ds_put_format(&action,
+    lflow_match_inport(&flow_ctx, input_port->tunnel_key);
+    ds_put_format(flow_ctx.actions,
                   REGBIT_NF_LOOKUP_HIT " = nf_lookup_orig_inport(); "
                   "next(pipeline=egress, table=%d);",
                   ovn_stage_get_table(S_SWITCH_OUT_NF) + 1);
-    ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_ACL, 115, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_ACL, 115,
+                  ds_cstr(flow_ctx.match), ds_cstr(flow_ctx.actions),
+                  lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Priority 2 in out_nf (output_port): post-NF packet re-entering the
      * egress pipeline; run the lookup here so ls_out_check_port_sec drops
      * a loopback copy. */
-    ds_put_format(&match, "inport == %s", output_port->json_key);
-    ds_put_format(&action,
+    lflow_match_inport(&flow_ctx, output_port->tunnel_key);
+    ds_put_format(flow_ctx.actions,
                   REGBIT_NF_LOOKUP_HIT " = nf_lookup_orig_inport(); next;");
-    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 2, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 2, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Priority 120 flows in out_stateful:
      * If packet was received on a tunnel interface and being forwarded to a
      * NF port, commit openflow tunnel interface id in ct_label.
      */
-    build_lswitch_stateful_nf(output_port, &action, &match, lflows, lflow_ref);
-    build_lswitch_stateful_nf(input_port, &action, &match, lflows, lflow_ref);
+    build_lswitch_stateful_nf(output_port, &flow_ctx, lflows, lflow_ref);
+    build_lswitch_stateful_nf(input_port, &flow_ctx, lflows, lflow_ref);
 
     ds_destroy(&match);
-    ds_destroy(&action);
+    ds_destroy(&actions);
 }
 
 static void
@@ -20282,7 +20294,9 @@ consider_network_function_vtap(struct lflow_table *lflows,
 {
     struct nbrec_network_function *nf;
     struct ds match = DS_EMPTY_INITIALIZER;
-    struct ds action = DS_EMPTY_INITIALIZER;
+    struct ds actions = DS_EMPTY_INITIALIZER;
+    struct lflow_op_context flow_ctx =
+        LFLOW_OP_CONTEXT_INITIALIZER(&match, &actions);
     const struct ovn_stage *fwd_stage, *rev_stage;
     struct ovn_port *input_port = NULL;
     static struct vlog_rate_limit rl = VLOG_RATE_LIMIT_INIT(1, 1);
@@ -20340,16 +20354,17 @@ consider_network_function_vtap(struct lflow_table *lflows,
      * In the future, this stage will be extended to support network function
      * load balancing.
      */
-    ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
+    ds_put_format(flow_ctx.match, REGBIT_NF_ENABLED" == 1 && "
                           REGBIT_NF_ORIG_DIR" == 1 && "
                           REG_NF_GROUP_ID " == %"PRIu8,
                   (uint8_t) nfg->id);
-    ds_put_format(&action, REG_NF_ID" = %"PRIu8"; next;", (uint8_t) nf->id);
+    ds_put_format(flow_ctx.actions, REG_NF_ID" = %"PRIu8"; next;",
+                  (uint8_t) nf->id);
     ovn_lflow_add(lflows, od, ingress ? S_SWITCH_IN_PRE_NF
-                                      : S_SWITCH_OUT_PRE_NF,
-                  99, ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+                                      : S_SWITCH_OUT_PRE_NF, 99,
+                  ds_cstr(flow_ctx.match), ds_cstr(flow_ctx.actions),
+                  lflow_ref);
+    lflow_op_context_clear(&flow_ctx);
 
     /* Add forward flows for mirroring:
      * Flows to handle request packets for new or existing connections.
@@ -20371,22 +20386,24 @@ consider_network_function_vtap(struct lflow_table *lflows,
      * the egress pipeline processing.
      */
     if (ingress) {
-        ds_put_format(&action, "clone {outport = %s; output;}; next;",
-                      input_port->json_key);
+        ds_put_cstr(flow_ctx.actions, "clone {");
+        lflow_action_set_outport(&flow_ctx, input_port->tunnel_key);
+        ds_put_cstr(flow_ctx.actions, " output;}; next;");
     } else {
-        ds_put_format(&action, "clone {outport = %s; "
-                      REGBIT_NF_EGRESS_LOOPBACK" = 1; "
-                      "next(pipeline=ingress, table=%d);}; next;",
-                      input_port->json_key,
+        ds_put_cstr(flow_ctx.actions, "clone {");
+        lflow_action_set_outport(&flow_ctx, input_port->tunnel_key);
+        ds_put_format(flow_ctx.actions,
+                      " "
+                      REGBIT_NF_EGRESS_LOOPBACK
+                      " = 1; next(pipeline=ingress, table=%d);}; next;",
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     }
-    ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
+    ds_put_format(flow_ctx.match, REGBIT_NF_ENABLED" == 1 && "
                   REGBIT_NF_ORIG_DIR" == 1 && "
                   REG_NF_ID " == %"PRIu8, (uint8_t) nf->id);
-    ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    ovn_lflow_add(lflows, od, fwd_stage, 99, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Add reverse flows for mirroring:
      * Flows to handle response packets for existing connections.
@@ -20407,56 +20424,58 @@ consider_network_function_vtap(struct lflow_table *lflows,
      * ingress pipeline.
      */
     if (ingress) {
-        ds_put_format(&action, "clone {outport = %s; "
-                      REGBIT_NF_EGRESS_LOOPBACK" = 1; "
-                      "next(pipeline=ingress, table=%d);}; next;",
-                      input_port->json_key,
+        ds_put_cstr(flow_ctx.actions, "clone {");
+        lflow_action_set_outport(&flow_ctx, input_port->tunnel_key);
+        ds_put_format(flow_ctx.actions,
+                      " "
+                      REGBIT_NF_EGRESS_LOOPBACK
+                      " = 1; next(pipeline=ingress, table=%d);}; next;",
                       ovn_stage_get_table(S_SWITCH_IN_L2_LKUP));
     } else {
-        ds_put_format(&action, "clone {outport = %s; output;}; next;",
-                      input_port->json_key);
+        ds_put_cstr(flow_ctx.actions, "clone {");
+        lflow_action_set_outport(&flow_ctx, input_port->tunnel_key);
+        ds_put_cstr(flow_ctx.actions, " output;}; next;");
     }
-    ds_put_format(&match, REGBIT_NF_ENABLED" == 1 && "
+    ds_put_format(flow_ctx.match, REGBIT_NF_ENABLED" == 1 && "
                  REGBIT_NF_ORIG_DIR" == 0 && "
                  "ct_label.nf_id == %"PRIu8, (uint8_t) nf->id);
-    ovn_lflow_add(lflows, od, rev_stage, 99, ds_cstr(&match), ds_cstr(&action),
-                  lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    ovn_lflow_add(lflows, od, rev_stage, 99, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Priority 100 flow in in_network_function:
      * Drop packets coming from network-function in vtap mode.
      */
-    ds_put_format(&match, "inport == %s", input_port->json_key);
-    ds_put_format(&action, "drop;");
-    ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    lflow_match_inport(&flow_ctx, input_port->tunnel_key);
+    ds_put_format(flow_ctx.actions, "drop;");
+    ovn_lflow_add(lflows, od, S_SWITCH_IN_NF, 100, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Priority 100 flow in out_network_function:
      * Allow packets to go through if outport is network-function port as
      * we don't want the packets to be mirrored again based on to-lport
      * match.
      */
-    ds_put_format(&match, "outport == %s", input_port->json_key);
-    ds_put_format(&action, "next;");
-    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100,
-                  ds_cstr(&match), ds_cstr(&action), lflow_ref);
-    ds_clear(&match);
-    ds_clear(&action);
+    lflow_match_outport(&flow_ctx, input_port->tunnel_key);
+    ds_put_format(flow_ctx.actions, "next;");
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_NF, 100, ds_cstr(flow_ctx.match),
+                  ds_cstr(flow_ctx.actions), lflow_ref, WITH_CTX(&flow_ctx));
+    lflow_op_context_clear(&flow_ctx);
 
     /* Priority 110 flow in out_pre_acl:
      * Avoid ct for packets going to network-function port in vtap mode since
      * these packets get consumed at VNF.
      */
-    ds_put_format(&match, "ip && outport == %s", input_port->json_key);
-    ds_put_format(&action, "ct_clear; next;");
-    ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_ACL, 110, ds_cstr(&match),
-                  ds_cstr(&action), lflow_ref);
+    ds_put_cstr(flow_ctx.match, "ip && ");
+    lflow_match_outport(&flow_ctx, input_port->tunnel_key);
+    ds_put_format(flow_ctx.actions, "ct_clear; next;");
+    ovn_lflow_add(lflows, od, S_SWITCH_OUT_PRE_ACL, 110,
+                  ds_cstr(flow_ctx.match), ds_cstr(flow_ctx.actions),
+                  lflow_ref, WITH_CTX(&flow_ctx));
 
     ds_destroy(&match);
-    ds_destroy(&action);
+    ds_destroy(&actions);
 }
 
 static void
@@ -22103,6 +22122,7 @@ northd_init(struct northd_data *data)
     hmap_init(&data->lb_datapaths_map);
     hmap_init(&data->lb_group_datapaths_map);
     sset_init(&data->svc_monitor_lsps);
+    sset_init(&data->nf_ports);
     hmap_init(&data->local_svc_monitors_map);
     hmapx_init(&data->monitored_ports_map);
     init_northd_tracked_data(data);
@@ -22179,6 +22199,7 @@ northd_destroy(struct northd_data *data)
                                 &data->ls_ports, &data->lr_ports);
 
     sset_destroy(&data->svc_monitor_lsps);
+    sset_destroy(&data->nf_ports);
     hmapx_destroy(&data->monitored_ports_map);
     destroy_northd_tracked_data(data);
 }
@@ -22298,6 +22319,16 @@ ovnnb_db_run(struct northd_input *input_data,
         input_data->ic_learned_svc_monitors_map,
         &data->monitored_ports_map);
     build_lb_count_dps(&data->lb_datapaths_map);
+    const struct nbrec_network_function *nf;
+    NBREC_NETWORK_FUNCTION_TABLE_FOR_EACH (
+        nf, input_data->nbrec_network_function_table) {
+        if (nf->inport) {
+            sset_add(&data->nf_ports, nf->inport->name);
+        }
+        if (nf->outport) {
+            sset_add(&data->nf_ports, nf->outport->name);
+        }
+    }
     build_network_function_active(
         input_data->nbrec_network_function_group_table,
         &data->local_svc_monitors_map,
