@@ -5086,14 +5086,36 @@ ovn_start
 
 check ovn-nbctl lr-add lr1 \
     -- lr-add lr2 \
-    -- lrp-add lr1 p1 00:00:00:00:00:01 10.0.0.1/24
+    -- lrp-add lr1 p1 00:00:00:00:00:01 10.0.0.1/24 \
+    -- set Logical_Router_Port p1 options:requested-tnl-key=11 \
+    -- lrp-add lr1 gw1 00:00:00:00:01:01 192.0.2.1/24 \
+    -- set Logical_Router_Port gw1 options:requested-tnl-key=21 \
+        options:gateway_mtu=1400 \
+    -- lrp-add lr2 gw2 00:00:00:00:01:02 192.0.2.2/24 \
+    -- set Logical_Router_Port gw2 options:requested-tnl-key=22 \
+        options:gateway_mtu=1400
 check ovn-nbctl --wait=sb sync
 
 uuid=$(fetch_column nb:Logical_Router_Port _uuid name=p1)
-check ovn-nbctl set Logical_Router lr2 ports=$uuid
+check ovn-nbctl add Logical_Router lr2 ports "$uuid"
 check ovn-nbctl --wait=sb sync
 
 AT_CHECK([grep -qE 'duplicate logical router port p1' northd/ovn-northd.log], [0])
+
+dnl Only the router that owns p1 can match its key in gateway MTU flows.
+dp=$(ovn-sbctl get Port_Binding p1 datapath)
+dp1=$(ovn-sbctl get Port_Binding gw1 datapath)
+dp2=$(ovn-sbctl get Port_Binding gw2 datapath)
+case "$dp" in
+    "$dp1") local_key=21; foreign_key=22 ;;
+    "$dp2") local_key=22; foreign_key=21 ;;
+    *) AT_FAIL_IF([:]) ;;
+esac
+check_row_count Logical_Flow 2 logical_datapath="$dp" \
+    external_ids:stage-name=lr_in_larger_pkts priority=150 tags:inport_key=11 \
+    tags:outport_key="$local_key"
+check_row_count Logical_Flow 0 external_ids:stage-name=lr_in_larger_pkts \
+    tags:inport_key=11 tags:outport_key="$foreign_key"
 
 OVN_CLEANUP_NORTHD
 AT_CLEANUP
@@ -17329,6 +17351,9 @@ CHECK_NO_CHANGE_AFTER_RECOMPUTE
 
 dnl Disabling the port must override the shared reply exception.
 check ovn-nbctl --wait=sb set Logical_Router_Port remote enabled=false
+remote_key=$(fetch_column Port_Binding tunnel_key logical_port=remote)
+check_row_count Logical_Flow 1 external_ids:stage-name=lr_in_admission \
+    priority=60 tags:inport_key="$remote_key" "match=\"__inport == $remote_key\""
 AT_CHECK([ovn-trace tr "flags.tunnel_rx == 1 && $arp" | grep -q put_arp], [1])
 AT_CHECK([ovn-trace tr "flags.tunnel_rx == 1 && $na" | grep -q put_nd], [1])
 CHECK_NO_CHANGE_AFTER_RECOMPUTE

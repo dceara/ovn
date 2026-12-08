@@ -4738,3 +4738,126 @@ OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [2 2a])
 OVN_CLEANUP([hv1])
 AT_CLEANUP
 ])
+
+OVN_FOR_EACH_NORTHD([
+AT_SETUP([ovn-controller - Generated router MTU flows use port keys])
+
+ovn_start
+net_add n1
+sim_add hv1
+as hv1
+check ovs-vsctl add-br br-phys
+ovn_attach n1 br-phys 192.168.0.1
+
+for i in 1 2; do
+    check ovn-nbctl lr-add lr$i -- set Logical_Router lr$i \
+        options:requested-tnl-key=$((100 + i)) \
+        -- lrp-add lr$i input$i 00:00:00:00:01:01 10.0.0.1/24 \
+        -- set Logical_Router_Port input$i options:requested-tnl-key=11 \
+        -- lrp-add lr$i output$i 00:00:00:00:02:01 192.0.2.1/24 \
+        -- set Logical_Router_Port output$i options:requested-tnl-key=22 \
+            options:gateway_mtu=1400 \
+        -- ls-add source$i -- lsp-add-router-port source$i src-lr$i input$i \
+        -- lsp-add source$i vif$i \
+        -- ls-add dest$i -- lsp-add-router-port dest$i dst-lr$i output$i
+    check ovs-vsctl add-port br-int vif$i -- set Interface vif$i \
+        external_ids:iface-id=vif$i
+done
+wait_for_ports_up vif1 vif2
+check ovn-nbctl --wait=hv sync
+
+dp1=$(ovn-sbctl get Port_Binding input1 datapath)
+dp2=$(ovn-sbctl get Port_Binding input2 datapath)
+printf '%s\n' "$dp1" "$dp2" | sort > group_dps
+check_group() {
+    local group=$(ovn-sbctl get Logical_Flow "$1" logical_dp_group)
+    AT_CHECK([ovn-sbctl --bare --columns=datapaths list Logical_DP_Group "$group" | \
+        tr ' ' '\n' | sort | diff -u group_dps -])
+}
+
+check_row_count Logical_Flow 1 external_ids:stage-name=lr_in_chk_pkt_len \
+    tags:outport_key=22 'match="__outport == 22"'
+mtu_flow=$(fetch_column Logical_Flow _uuid \
+    external_ids:stage-name=lr_in_chk_pkt_len 'match="__outport == 22"')
+check_group "$mtu_flow"
+AT_CHECK([ovn-sbctl --raw lflow-list lr1 "$mtu_flow" |
+    grep -o 'match=(__outport == 22)'], [0], [dnl
+match=(__outport == 22)
+])
+for i in 1 2; do
+    AT_CHECK_UNQUOTED([ovn-sbctl lflow-list lr$i "$mtu_flow" |
+        grep -o 'match=(outport == "output[[12]]")'], [0], [dnl
+match=(outport == "output$i")
+])
+done
+
+v4_match='__inport == 11 && __outport == 22 && ip4 && reg9[[1]] && reg9[[0]] == 0'
+check_row_count Logical_Flow 1 external_ids:stage-name=lr_in_larger_pkts \
+    tags:inport_key=11 tags:outport_key=22 "match=\"$v4_match\""
+icmp_flow=$(fetch_column Logical_Flow _uuid "match=\"$v4_match\"")
+check_group "$icmp_flow"
+
+has_flow() {
+    local cookie=$(ovn-debug uuid-to-cookie "$1")
+    ovs-ofctl dump-flows br-int "cookie=$cookie/0xffffffff,$2" | \
+        grep -q 'actions='
+}
+
+for dp in 101 102; do
+    OVS_WAIT_UNTIL([has_flow "$mtu_flow" "reg15=22,metadata=$dp"])
+    OVS_WAIT_UNTIL([has_flow "$icmp_flow" "reg14=11,reg15=22,metadata=$dp"])
+done
+
+dnl Renumber the input port referenced by a different port's MTU rule.
+check ovn-nbctl --wait=hv set Logical_Router_Port input2 \
+    options:requested-tnl-key=12
+check_group "$mtu_flow"
+AT_CHECK_UNQUOTED([ovn-sbctl get Logical_Flow "$icmp_flow" logical_datapath], \
+    [0], [$dp1
+])
+new_match='__inport == 12 && __outport == 22 && ip4 && reg9[[1]] && reg9[[0]] == 0'
+check_row_count Logical_Flow 1 logical_datapath="$dp2" \
+    tags:inport_key=12 tags:outport_key=22 "match=\"$new_match\""
+new_flow=$(fetch_column Logical_Flow _uuid "match=\"$new_match\"")
+OVS_WAIT_UNTIL([! has_flow "$icmp_flow" 'reg14=11,reg15=22,metadata=102'])
+OVS_WAIT_UNTIL([has_flow "$new_flow" 'reg14=12,reg15=22,metadata=102'])
+
+check ovn-nbctl --wait=hv set Logical_Router_Port output2 \
+    options:requested-tnl-key=23
+AT_CHECK_UNQUOTED([ovn-sbctl get Logical_Flow "$mtu_flow" logical_datapath], \
+    [0], [$dp1
+])
+check_row_count Logical_Flow 1 logical_datapath="$dp2" \
+    external_ids:stage-name=lr_in_chk_pkt_len tags:outport_key=23 'match="__outport == 23"'
+new_mtu_flow=$(fetch_column Logical_Flow _uuid \
+    external_ids:stage-name=lr_in_chk_pkt_len 'match="__outport == 23"')
+new_match='__inport == 12 && __outport == 23 && ip4 && reg9[[1]] && reg9[[0]] == 0'
+check_row_count Logical_Flow 1 logical_datapath="$dp2" \
+    tags:inport_key=12 tags:outport_key=23 "match=\"$new_match\""
+new_icmp_flow=$(fetch_column Logical_Flow _uuid "match=\"$new_match\"")
+OVS_WAIT_UNTIL([! has_flow "$mtu_flow" 'reg15=22,metadata=102'])
+OVS_WAIT_UNTIL([! has_flow "$new_flow" 'reg14=12,reg15=22,metadata=102'])
+OVS_WAIT_UNTIL([has_flow "$new_mtu_flow" 'reg15=23,metadata=102'])
+OVS_WAIT_UNTIL([has_flow "$new_icmp_flow" 'reg14=12,reg15=23,metadata=102'])
+
+dnl Change only the output key tag of one generated row.  Restart
+dnl reconciliation must replace it and keep the correctly tagged row.
+as northd
+OVS_APP_EXIT_AND_WAIT([ovn-northd])
+check ovn-sbctl set Logical_Flow "$new_mtu_flow" tags:outport_key=24
+ovn_start_northd primary
+check ovn-nbctl --wait=hv sync
+as hv1
+check_column "$mtu_flow" Logical_Flow _uuid \
+    external_ids:stage-name=lr_in_chk_pkt_len tags:outport_key=22 'match="__outport == 22"'
+check_row_count Logical_Flow 0 tags:outport_key=24
+check_row_count Logical_Flow 1 logical_datapath="$dp2" \
+    external_ids:stage-name=lr_in_chk_pkt_len tags:outport_key=23 'match="__outport == 23"'
+reconciled_mtu=$(fetch_column Logical_Flow _uuid \
+    external_ids:stage-name=lr_in_chk_pkt_len 'match="__outport == 23"')
+AT_CHECK([test "$new_mtu_flow" != "$reconciled_mtu"])
+OVS_WAIT_UNTIL([has_flow "$reconciled_mtu" 'reg15=23,metadata=102'])
+
+OVN_CLEANUP([hv1])
+AT_CLEANUP
+])
