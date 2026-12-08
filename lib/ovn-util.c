@@ -21,7 +21,9 @@
 
 #include "daemon.h"
 #include "include/ovn/actions.h"
+#include "include/ovn/lex.h"
 #include "lib/random.h"
+#include "openvswitch/json.h"
 #include "openvswitch/ofp-parse.h"
 #include "openvswitch/rconn.h"
 #include "openvswitch/vlog.h"
@@ -34,6 +36,7 @@
 #include "stream.h"
 #include "svec.h"
 #include "unixctl.h"
+#include "vec.h"
 #include "dummy.h"
 
 VLOG_DEFINE_THIS_MODULE(ovn_util);
@@ -1860,6 +1863,108 @@ is_partial_uuid_match(const struct uuid *uuid, const char *match)
     }
     s2 = strip_leading_zero(s2);
     return !strncmp(s1, s2, strlen(s2));
+}
+
+/* Read the display hint for the numeric operands in this flow. */
+unsigned int
+ovn_lflow_port_key_fields(const struct smap *tags)
+{
+    const char *fields = smap_get(tags, "port_key_fields");
+    if (fields) {
+        if (!strcmp(fields, "match")) {
+            return OVN_LFLOW_PORT_KEY_MATCH;
+        }
+        if (!strcmp(fields, "actions")) {
+            return OVN_LFLOW_PORT_KEY_ACTIONS;
+        }
+        if (!strcmp(fields, "both")) {
+            return OVN_LFLOW_PORT_KEY_MATCH | OVN_LFLOW_PORT_KEY_ACTIONS;
+        }
+    }
+    return 0;
+}
+
+/* Collect whole-field port comparisons or assignments.  The positions
+ * reference the original text, which must stay alive until rendering. */
+void
+ovn_lflow_scan_port_keys(const char *text, bool actions, struct vector *keys)
+{
+    size_t first = vector_len(keys);
+    enum lex_type op = actions ? LEX_T_EQUALS : LEX_T_EQ;
+    enum lex_type prev = LEX_T_END;
+    struct lexer lexer;
+    lexer_init(&lexer, text);
+    lexer_get(&lexer);
+
+    while (lexer.token.type != LEX_T_END && lexer.token.type != LEX_T_ERROR) {
+        bool at_start = prev == LEX_T_END;
+        if (actions) {
+            at_start |= prev == LEX_T_LCURLY || prev == LEX_T_SEMICOLON;
+        } else {
+            at_start |= prev == LEX_T_LPAREN || prev == LEX_T_LOG_AND
+                        || prev == LEX_T_LOG_OR;
+        }
+
+        if (!at_start || lexer.token.type != LEX_T_ID
+            || (strcmp(lexer.token.s, "__inport")
+                && strcmp(lexer.token.s, "__outport"))) {
+            prev = lexer.token.type;
+            lexer_get(&lexer);
+            continue;
+        }
+
+        const char *field = lexer.start;
+        prev = LEX_T_ID;
+        lexer_get(&lexer);
+        if (!lexer_match(&lexer, op)) {
+            continue;
+        }
+
+        prev = op;
+        struct ovn_lflow_port_key key = {
+            .field = field,
+            .value = lexer.start,
+            .end = lexer.input,
+        };
+        if (!lexer_get_int(&lexer, &key.key)) {
+            continue;
+        }
+        prev = LEX_T_INTEGER;
+
+        enum lex_type next = lexer.token.type;
+        bool at_end = actions
+                      ? next == LEX_T_SEMICOLON
+                      : next == LEX_T_END || next == LEX_T_RPAREN
+                        || next == LEX_T_LOG_AND || next == LEX_T_LOG_OR;
+        if (at_end && key.key > 0) {
+            vector_push(keys, &key);
+        }
+    }
+
+    if (lexer.token.type == LEX_T_ERROR) {
+        vector_remove_block(keys, first, vector_len(keys));
+    }
+    lexer_destroy(&lexer);
+}
+
+/* Rewrite only the field and value tokens, keeping the surrounding text. */
+void
+ovn_lflow_put_port_keys(struct ds *output, const char *text,
+                       const struct vector *keys, size_t start, size_t end,
+                       const char *(*lookup)(const void *aux, int key),
+                       const void *aux)
+{
+    for (size_t i = start; i < end; i++) {
+        const struct ovn_lflow_port_key *key = vector_get_ptr(keys, i);
+        const char *name = lookup(aux, key->key);
+        if (name) {
+            ds_put_buffer(output, text, key->field - text);
+            ds_put_buffer(output, key->field + 2, key->value - key->field - 2);
+            json_string_escape(name, output);
+            text = key->end;
+        }
+    }
+    ds_put_cstr(output, text);
 }
 
 /* Return an array of shuffled indices [0, n-1] using Fisher-Yates algorithm.

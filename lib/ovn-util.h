@@ -65,6 +65,7 @@ struct svec;
 struct uuid;
 struct unixctl_conn;
 struct rconn;
+struct vector;
 
 struct ipv4_netaddr {
     ovs_be32 addr;            /* 192.168.10.123 */
@@ -709,6 +710,29 @@ eth_addr_get_prefix_len(struct eth_addr mac)
 bool eth_addr_parse_masked(const char *, struct eth_addr *, unsigned int *);
 
 bool is_partial_uuid_match(const struct uuid *uuid, const char *match);
+
+/* Columns marked for display of datapath-relative port keys. */
+enum ovn_lflow_port_key_fields {
+    OVN_LFLOW_PORT_KEY_MATCH = 1 << 0,
+    OVN_LFLOW_PORT_KEY_ACTIONS = 1 << 1,
+};
+
+/* Replacement positions in the original match or action string. */
+struct ovn_lflow_port_key {
+    const char *field;  /* Start of the numeric port field name. */
+    const char *value;  /* Start of the key literal. */
+    const char *end;    /* End of the key literal. */
+    int key;           /* Port tunnel key in the current datapath. */
+};
+
+unsigned int ovn_lflow_port_key_fields(const struct smap *tags);
+void ovn_lflow_scan_port_keys(const char *text, bool actions,
+                             struct vector *keys);
+void ovn_lflow_put_port_keys(struct ds *output, const char *text,
+                            const struct vector *keys, size_t start,
+                            size_t end,
+                            const char *(*lookup)(const void *aux, int key),
+                            const void *aux);
 
 /* Utilities around properly handling exit command. */
 struct ovn_exit_args {
