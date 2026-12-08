@@ -17347,6 +17347,9 @@ CHECK_NO_CHANGE_AFTER_RECOMPUTE
 
 dnl Disabling the port must override the shared reply exception.
 check ovn-nbctl --wait=sb set Logical_Router_Port remote enabled=false
+remote_key=$(fetch_column Port_Binding tunnel_key logical_port=remote)
+check_row_count Logical_Flow 1 external_ids:stage-name=lr_in_admission \
+    priority=60 tags:inport_key="$remote_key" "match=\"__inport == $remote_key\""
 AT_CHECK([ovn-trace tr "flags.tunnel_rx == 1 && $arp" | grep -q put_arp], [1])
 AT_CHECK([ovn-trace tr "flags.tunnel_rx == 1 && $na" | grep -q put_nd], [1])
 CHECK_NO_CHANGE_AFTER_RECOMPUTE
