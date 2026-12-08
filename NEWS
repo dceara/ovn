@@ -13,6 +13,8 @@ Post v26.09.0
      a type, IP, and gateway port were provided. Now "--if-exists" needs to be
      specified when fewer arguments are provided in order to prevent the error
      from being emitted.
+   - ovn-sbctl lflow-list and dump-flows display port names for annotated
+     port keys. Use --raw to display the stored matches and actions.
    - Incremental processing commands in ovn-appctl can select an engine
      by name with --engine=NAME. Use inc-engine/list-engines to discover
      names.

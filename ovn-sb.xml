@@ -3153,6 +3153,7 @@ tcp.flags = RST;
           <code>actions</code>, or <code>both</code>.  Each such key in a
           marked column refers to a <ref table="Port_Binding"
           column="tunnel_key"/> in the datapath where the flow applies.
+          <code>ovn-sbctl</code> uses this tag to display port names.
         </dd>
       </dl>
     </column>
