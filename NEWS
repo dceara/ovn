@@ -122,6 +122,8 @@ Post v26.09.0
      added.
    - ovn-controller accepts "inport_key" and "outport_key" logical flow tags
      as datapath-relative input and output port hints.
+   - ovn-northd uses assigned port keys in switch port-security flows,
+     allowing equivalent flows to share a datapath group.
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------

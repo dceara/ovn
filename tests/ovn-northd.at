@@ -7772,9 +7772,18 @@ AT_CHECK([ovn-sbctl --columns=tags list logical_flow | grep lsp0 -c], [0], [dnl
 
 check ovn-nbctl set logical_switch_port lsp0 enabled=false
 check ovn-nbctl --wait=sb sync
-AT_CHECK([ovn-sbctl --columns=tags list logical_flow | grep lsp0 -c], [0], [dnl
-3
-])
+check_row_count Logical_Flow 1 tags:in_out_port=lsp0
+lsp0_key=$(fetch_column Port_Binding tunnel_key logical_port=lsp0)
+check_row_count Logical_Flow 1 external_ids:stage-name=ls_in_l2_unknown \
+    tags:outport_key="$lsp0_key"
+check_row_count Logical_Flow 1 tags:inport_key="$lsp0_key" \
+    "match=\"__inport == $lsp0_key\""
+
+dnl A real input port named "none" uses its assigned key.
+check ovn-nbctl --wait=sb lsp-add sw0 none -- set Logical_Switch_Port none \
+    enabled=false options:requested-tnl-key=98
+check_column 98 Port_Binding tunnel_key logical_port=none
+check_row_count Logical_Flow 1 tags:inport_key=98 'match="__inport == 98"'
 
 OVN_CLEANUP_NORTHD
 AT_CLEANUP
@@ -10980,8 +10989,12 @@ ovn_strip_lflows ], [0], [dnl
 ])
 
 check ovn-nbctl lsp-add sw0 sw0p1 -- lsp-set-addresses sw0p1 "00:00:00:00:00:01" "00:00:00:00:01:01"
-check ovn-nbctl lsp-add sw0 sw0p2 -- lsp-set-addresses sw0p2 "00:00:00:00:00:02" "00:00:00:00:02:02"
-check ovn-nbctl --wait=sb lsp-add sw0 localnetport -- lsp-set-type localnetport localnet
+check ovn-nbctl lsp-add sw0 sw0p2 -- \
+    lsp-set-addresses sw0p2 "00:00:00:00:00:02" "00:00:00:00:02:02" -- \
+    set Logical_Switch_Port sw0p2 options:requested-tnl-key=52
+check ovn-nbctl --wait=sb lsp-add sw0 localnetport -- \
+    lsp-set-type localnetport localnet -- \
+    set Logical_Switch_Port localnetport options:requested-tnl-key=53
 
 ovn-sbctl dump-flows sw0 > sw0flows
 AT_CAPTURE_FILE([sw0flows])
@@ -11093,7 +11106,12 @@ ovn_strip_lflows ], [0], [dnl
   table=??(ls_out_check_port_sec), priority=100  , match=(eth.mcast), action=(reg0[[15]] = 0; next;)
 ])
 
-check ovn-nbctl --wait=sb lsp-set-options sw0p2 qdisc_queue_id=10
+check ovn-nbctl --wait=sb set Logical_Switch_Port sw0p2 options:qdisc_queue_id=10
+check_row_count Logical_Flow 1 pipeline=ingress priority=70 tags:inport_key=52 \
+    'match="__inport == 52"'
+check_row_count Logical_Flow 1 pipeline=egress priority=110 \
+    tags:inport_key=52 tags:outport_key=53 \
+    'match="__outport == 53 && __inport == 52"'
 ovn-sbctl dump-flows sw0 > sw0flows
 AT_CAPTURE_FILE([sw0flows])
 
@@ -11134,7 +11152,8 @@ ovn_strip_lflows ], [0], [dnl
 
 check ovn-nbctl set logical_switch_port sw0p1 enabled=true
 check ovn-nbctl lsp-set-type sw0p1 vtep
-check ovn-nbctl --wait=sb lsp-set-options localnetport qdisc_queue_id=10
+check ovn-nbctl --wait=sb set Logical_Switch_Port localnetport \
+    options:qdisc_queue_id=10
 ovn-sbctl dump-flows sw0 > sw0flows
 AT_CAPTURE_FILE([sw0flows])
 

@@ -6449,30 +6449,31 @@ build_mirror_lflow(struct ovn_port *op,
                    struct nbrec_mirror_rule *rule, bool egress)
 {
     struct ds match = DS_EMPTY_INITIALIZER;
-    struct ds action = DS_EMPTY_INITIALIZER;
+    struct ds actions = DS_EMPTY_INITIALIZER;
+    struct lflow_op_context ctx =
+        LFLOW_OP_CONTEXT_INITIALIZER(&match, &actions);
     const struct ovn_stage *stage;
-    const char *dir;
     uint32_t priority = OVN_LPORT_MIRROR_OFFSET + rule->priority;
 
     if (!strcmp(rule->action, "mirror")) {
-        ds_put_format(&action, "mirror(%s); ", serving_port->json_key);
+        ds_put_format(ctx.actions, "mirror(%s); ", serving_port->json_key);
     }
 
     if (egress) {
-        dir = "outport";
+        lflow_match_outport(&ctx, op->tunnel_key);
         stage = S_SWITCH_OUT_MIRROR;
     } else {
-        dir = "inport";
+        lflow_match_inport(&ctx, op->tunnel_key);
         stage = S_SWITCH_IN_MIRROR;
     }
 
-    ds_put_cstr(&action, egress ? "output;" : "next;");
-    ds_put_format(&match, "%s == %s && (%s)", dir, op->json_key, rule->match);
-    ovn_lflow_add(lflows, op->od, stage, priority, ds_cstr(&match),
-                  ds_cstr(&action), op->lflow_ref);
+    ds_put_cstr(ctx.actions, egress ? "output;" : "next;");
+    ds_put_format(ctx.match, " && (%s)", rule->match);
+    ovn_lflow_add(lflows, op->od, stage, priority, ds_cstr(ctx.match),
+                  ds_cstr(ctx.actions), op->lflow_ref, WITH_CTX(&ctx));
 
     ds_destroy(&match);
-    ds_destroy(&action);
+    ds_destroy(&actions);
 }
 
 static void
@@ -6481,37 +6482,42 @@ build_mirror_pass_lflow(struct ovn_port *op,
                         struct lflow_table *lflows, bool egress)
 {
     struct ds match = DS_EMPTY_INITIALIZER;
-    struct ds action = DS_EMPTY_INITIALIZER;
+    struct ds actions = DS_EMPTY_INITIALIZER;
+    struct lflow_op_context ctx =
+        LFLOW_OP_CONTEXT_INITIALIZER(&match, &actions);
     const struct ovn_stage *stage;
-    const char *dir;
 
     if (egress) {
-        dir = "outport";
+        lflow_match_outport(&ctx, op->tunnel_key);
         stage = S_SWITCH_OUT_MIRROR;
     } else {
-        dir = "inport";
+        lflow_match_inport(&ctx, op->tunnel_key);
         stage = S_SWITCH_IN_MIRROR;
     }
 
-    ds_put_format(&action, "mirror(%s); %s", serving_port->json_key,
+    ds_put_format(ctx.actions, "mirror(%s); %s", serving_port->json_key,
                   egress ? "output;" : "next;");
-    ds_put_format(&match, "%s == %s", dir, op->json_key);
     ovn_lflow_add(lflows, op->od, stage, OVN_LPORT_MIRROR_OFFSET,
-                  ds_cstr(&match), ds_cstr(&action), op->lflow_ref);
+                  ds_cstr(ctx.match), ds_cstr(ctx.actions), op->lflow_ref,
+                  WITH_CTX(&ctx));
 
-    ds_clear(&match);
-    ds_clear(&action);
+    lflow_op_context_clear(&ctx);
 
     /* We need to skip conntrack for all trafic directed to target port.*/
-    ds_put_format(&action, "next(pipeline=egress, table=%d);",
+    ds_put_format(ctx.actions, "next(pipeline=egress, table=%d);",
                   ovn_stage_get_table(S_SWITCH_OUT_APPLY_PORT_SEC));
-    ds_put_format(&match,  "outport == %s", serving_port->json_key);
+    if (serving_port->od == op->od) {
+        lflow_match_outport(&ctx, serving_port->tunnel_key);
+    } else {
+        ds_put_format(ctx.match, "outport == %s", serving_port->json_key);
+    }
 
     ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_PRE_ACL, UINT16_MAX,
-                  ds_cstr(&match), ds_cstr(&action), op->lflow_ref);
+                  ds_cstr(ctx.match), ds_cstr(ctx.actions), op->lflow_ref,
+                  WITH_CTX(&ctx));
 
     ds_destroy(&match);
-    ds_destroy(&action);
+    ds_destroy(&actions);
 }
 
 static void
@@ -6578,29 +6584,35 @@ build_mirror_lflows(struct ovn_port *op,
  */
 static void
 build_lswitch_port_sec_op(struct ovn_port *op, struct lflow_table *lflows,
-                          struct ds *actions, struct ds *match)
+                          struct lflow_op_context *flow_ctx)
 {
+    struct ds *actions = flow_ctx->actions;
+    struct ds *match = flow_ctx->match;
+
     ovs_assert(op->nbsp);
 
     if (lsp_is_external(op->nbsp)) {
         return;
     }
 
-    ds_clear(match);
-    ds_clear(actions);
-    ds_put_format(match, "inport == %s", op->json_key);
+    lflow_op_context_clear(flow_ctx);
+    lflow_match_inport(flow_ctx, op->tunnel_key);
+
     if (!lsp_is_enabled(op->nbsp)) {
         /* Drop packets from disabled logical ports. */
-        ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC,
-            100, ds_cstr(match), REGBIT_PORT_SEC_DROP" = 1; next;",
-            op->lflow_ref, WITH_IO_PORT(op->key),
-            WITH_HINT(&op->nbsp->header_));
+        lflow_op_context_clear_actions(flow_ctx);
+        ds_put_cstr(actions, REGBIT_PORT_SEC_DROP" = 1; next;");
+        ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 100,
+                      ds_cstr(match), ds_cstr(actions), op->lflow_ref,
+                      WITH_CTX(flow_ctx), WITH_HINT(&op->nbsp->header_));
 
-        ds_clear(match);
-        ds_put_format(match, "outport == %s", op->json_key);
+        lflow_op_context_clear_match(flow_ctx);
+        lflow_match_outport(flow_ctx, op->tunnel_key);
+        lflow_op_context_clear_actions(flow_ctx);
+        ds_put_cstr(actions, debug_drop_action());
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_L2_UNKNOWN, 50,
-                      ds_cstr(match), debug_drop_action(), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      ds_cstr(match), ds_cstr(actions), op->lflow_ref,
+                      WITH_CTX(flow_ctx), WITH_HINT(&op->nbsp->header_));
         return;
     }
 
@@ -6615,44 +6627,43 @@ build_lswitch_port_sec_op(struct ovn_port *op, struct lflow_table *lflows,
                       ovn_stage_get_table(S_SWITCH_IN_HAIRPIN));
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 70,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_CTX(flow_ctx), WITH_HINT(&op->nbsp->header_));
     } else if (queue_id) {
         ds_put_cstr(actions,
                     REGBIT_PORT_SEC_DROP" = check_in_port_sec(); next;");
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 70,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_CTX(flow_ctx), WITH_HINT(&op->nbsp->header_));
 
         if (!lsp_is_localnet(op->nbsp) &&
             !ls_has_localnet_port(op->od)) {
             return;
         }
 
-        ds_clear(actions);
+        lflow_op_context_clear_actions(flow_ctx);
         ds_put_format(actions, "set_queue(%s); next;", queue_id);
 
-        ds_clear(match);
+        lflow_op_context_clear_match(flow_ctx);
         if (lsp_is_localnet(op->nbsp)) {
-            ds_put_format(match, "outport == %s", op->json_key);
+            lflow_match_outport(flow_ctx, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_APPLY_PORT_SEC, 100,
                           ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                          WITH_IO_PORT(op->key),
-                          WITH_HINT(&op->nbsp->header_));
+                          WITH_CTX(flow_ctx), WITH_HINT(&op->nbsp->header_));
         } else if (ls_has_localnet_port(op->od)) {
             const struct ovn_port *lp = vector_get(&op->od->localnet_ports, 0,
                                                    struct ovn_port *);
-            ds_put_format(match, "outport == %s && inport == %s",
-                          lp->json_key, op->json_key);
+            lflow_match_outport(flow_ctx, lp->tunnel_key);
+            ds_put_cstr(match, " && ");
+            lflow_match_inport(flow_ctx, op->tunnel_key);
             ovn_lflow_add(lflows, op->od, S_SWITCH_OUT_APPLY_PORT_SEC, 110,
                           ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                          WITH_IO_PORT(lp->key),
-                          WITH_HINT(&lp->nbsp->header_));
+                          WITH_CTX(flow_ctx), WITH_HINT(&lp->nbsp->header_));
         }
     } else if (lsp_is_router(op->nbsp)) {
         ds_put_format(actions, REGBIT_FROM_ROUTER_PORT" = 1; next;");
         ovn_lflow_add(lflows, op->od, S_SWITCH_IN_CHECK_PORT_SEC, 70,
                       ds_cstr(match), ds_cstr(actions), op->lflow_ref,
-                      WITH_IO_PORT(op->key), WITH_HINT(&op->nbsp->header_));
+                      WITH_CTX(flow_ctx), WITH_HINT(&op->nbsp->header_));
     }
 }
 
@@ -6934,24 +6945,31 @@ skip_port_from_conntrack(const struct ovn_datapath *od, struct ovn_port *op,
     /* Clear the ct_state for packets egressing through localnet ports to
      * prevent them from matching flows in ls_out_acl_eval stage based on
      * ct_state carried over from ingress pipeline */
-    const char *ingress_action = "next;";
     const char *egress_action =
         (has_stateful_acl && !lsp_is_localnet(op->nbsp))
         ? "next;"
         : "flags.pkt_sampled = 0; ct_clear; next;";
 
-    char *ingress_match = xasprintf("ip && inport == %s", op->json_key);
-    char *egress_match = xasprintf("ip && outport == %s", op->json_key);
-
-    ovn_lflow_add(lflows, od, in_stage, priority, ingress_match,
-                  ingress_action, lflow_ref, WITH_IO_PORT(op->key),
+    struct ds match = DS_EMPTY_INITIALIZER;
+    struct ds actions = DS_EMPTY_INITIALIZER;
+    struct lflow_op_context ctx =
+        LFLOW_OP_CONTEXT_INITIALIZER(&match, &actions);
+    ds_put_cstr(ctx.match, "ip && ");
+    lflow_match_inport(&ctx, op->tunnel_key);
+    ds_put_cstr(ctx.actions, "next;");
+    ovn_lflow_add(lflows, od, in_stage, priority, ds_cstr(ctx.match),
+                  ds_cstr(ctx.actions), lflow_ref, WITH_CTX(&ctx),
                   WITH_HINT(&op->nbsp->header_));
-    ovn_lflow_add(lflows, od, out_stage, priority, egress_match, egress_action,
-                  lflow_ref, WITH_IO_PORT(op->key),
-                  WITH_HINT(&op->nbsp->header_));
 
-    free(ingress_match);
-    free(egress_match);
+    lflow_op_context_clear(&ctx);
+    ds_put_cstr(ctx.match, "ip && ");
+    lflow_match_outport(&ctx, op->tunnel_key);
+    ds_put_cstr(ctx.actions, egress_action);
+    ovn_lflow_add(lflows, od, out_stage, priority, ds_cstr(ctx.match),
+                  ds_cstr(ctx.actions), lflow_ref, WITH_CTX(&ctx),
+                  WITH_HINT(&op->nbsp->header_));
+    ds_destroy(&match);
+    ds_destroy(&actions);
 }
 
 /* Skip conntrack for traffic from/to EVPN remote VTEPs.
@@ -20438,7 +20456,8 @@ build_lswitch_and_lrouter_iterate_by_ls(struct ovn_datapath *od,
     build_lswitch_dns_lookup_and_response(od, lsi->lflows, lsi->meter_groups,
                                           NULL);
     build_lswitch_dhcp_and_dns_defaults(od, lsi->lflows, NULL);
-    build_lswitch_destination_lookup_bmcast(od, lsi->lflows, &lsi->actions,
+    build_lswitch_destination_lookup_bmcast(od, lsi->lflows,
+                                            &lsi->actions,
                                             lsi->meter_groups, NULL);
     build_lswitch_output_port_sec_od(od, lsi->lflows, NULL);
     /* CT extraction flows are built with stateful flows, but default rule is
@@ -20463,7 +20482,8 @@ build_lswitch_and_lrouter_iterate_by_lr(struct ovn_datapath *od,
 {
     ovs_assert(od->nbr);
     build_adm_ctrl_flows_for_lrouter(od, lsi->lflows, od->datapath_lflows);
-    build_neigh_learning_flows_for_lrouter(od, lsi->lflows, &lsi->match,
+    build_neigh_learning_flows_for_lrouter(od, lsi->lflows,
+                                           &lsi->match,
                                            &lsi->actions,
                                            lsi->meter_groups,
                                            od->datapath_lflows);
@@ -20479,11 +20499,12 @@ build_lswitch_and_lrouter_iterate_by_lr(struct ovn_datapath *od,
                                            od->datapath_lflows);
     build_arp_resolve_flows_for_lrouter(od, lsi->lflows, od->datapath_lflows);
     build_check_pkt_len_flows_for_lrouter(od, lsi->lflows, lsi->lr_ports,
-                                          &lsi->match, &lsi->actions,
+                                          &lsi->match,
+                                          &lsi->actions,
                                           lsi->meter_groups,
-                                          od->datapath_lflows,
-                                          lsi->features);
-    build_gateway_redirect_flows_for_lrouter(od, lsi->lflows, &lsi->match,
+                                          od->datapath_lflows, lsi->features);
+    build_gateway_redirect_flows_for_lrouter(od, lsi->lflows,
+                                             &lsi->match,
                                              &lsi->actions,
                                              od->datapath_lflows);
     build_arp_request_flows_for_lrouter(od, lsi->lflows, lsi->meter_groups,
@@ -20491,7 +20512,8 @@ build_lswitch_and_lrouter_iterate_by_lr(struct ovn_datapath *od,
     build_ecmp_stateful_egr_flows_for_lrouter(od, lsi->lflows,
                                               od->datapath_lflows);
     build_lrouter_network_id_flows(od, lsi->lflows, &lsi->match,
-                                   &lsi->actions, od->datapath_lflows);
+                                   &lsi->actions,
+                                   od->datapath_lflows);
     build_misc_local_traffic_drop_flows_for_lrouter(od, lsi->lflows,
                                                     od->datapath_lflows);
 
@@ -20515,11 +20537,13 @@ build_lswitch_and_lrouter_iterate_by_lsp(struct ovn_port *op,
                                          const struct hmap *ls_ports,
                                          const struct hmap *lr_ports,
                                          const struct shash *meter_groups,
-                                         struct ds *match,
-                                         struct ds *actions,
+                                         struct lflow_op_context *flow_ctx,
                                          const char *svc_monitor_mac,
                                          struct lflow_table *lflows)
 {
+    struct ds *actions = flow_ctx->actions;
+    struct ds *match = flow_ctx->match;
+
     ovs_assert(op->nbsp);
 
     if (is_mp_port(op)) {
@@ -20527,7 +20551,7 @@ build_lswitch_and_lrouter_iterate_by_lsp(struct ovn_port *op,
     }
     /* Build Logical Switch Flows. */
     build_mirror_lflows(op, ls_ports, lflows);
-    build_lswitch_port_sec_op(op, lflows, actions, match);
+    build_lswitch_port_sec_op(op, lflows, flow_ctx);
     build_lswitch_learn_fdb_op(op, lflows, actions, match);
     build_lswitch_from_localnet_op(op, lflows, match);
     build_lswitch_arp_nd_responder_known_ips(op, lflows, ls_ports,
@@ -20555,35 +20579,46 @@ build_lswitch_and_lrouter_iterate_by_lrp(struct ovn_port *op,
 {
     ovs_assert(op->nbrp);
 
-    build_adm_ctrl_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                          &lsi->actions, op->lflow_ref);
-    build_neigh_learning_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                                &lsi->actions, op->lflow_ref);
+    build_adm_ctrl_flows_for_lrouter_port(op, lsi->lflows,
+                                          &lsi->match,
+                                          &lsi->actions,
+                                          op->lflow_ref);
+    build_neigh_learning_flows_for_lrouter_port(op, lsi->lflows,
+                                                &lsi->match,
+                                                &lsi->actions,
+                                                op->lflow_ref);
     build_ND_RA_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                       &lsi->actions, lsi->meter_groups,
-                                       op->lflow_ref);
-    build_arp_resolve_flows_for_lrp(op, lsi->lflows,
-                                    &lsi->match, &lsi->actions, op->lflow_ref);
-    build_egress_delivery_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
+                                       &lsi->actions,
+                                       lsi->meter_groups, op->lflow_ref);
+    build_arp_resolve_flows_for_lrp(op, lsi->lflows, &lsi->match,
+                                    &lsi->actions, op->lflow_ref);
+    build_egress_delivery_flows_for_lrouter_port(op, lsi->lflows,
+                                                 &lsi->match,
                                                  &lsi->actions,
                                                  op->lflow_ref);
-    build_dhcpv6_reply_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
+    build_dhcpv6_reply_flows_for_lrouter_port(op, lsi->lflows,
+                                              &lsi->match,
                                               op->lflow_ref);
-    build_dhcp_relay_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                            &lsi->actions, op->lflow_ref,
-                                            lsi->meter_groups);
+    build_dhcp_relay_flows_for_lrouter_port(op, lsi->lflows,
+                                            &lsi->match,
+                                            &lsi->actions,
+                                            op->lflow_ref, lsi->meter_groups);
     build_ipv6_input_flows_for_lrouter_port(op, lsi->lflows,
-                                            &lsi->match, &lsi->actions,
-                                            lsi->meter_groups,
-                                            op->lflow_ref);
-    build_lrouter_ipv4_ip_input(op, lsi->lflows, &lsi->match, &lsi->actions,
-                                lsi->meter_groups, lsi->bfd_ports,
-                                op->lflow_ref);
-    build_lrouter_icmp_packet_toobig_admin_flows(op, lsi->lflows, &lsi->match,
-                                                 &lsi->actions, op->lflow_ref);
-    build_lrouter_routing_protocol_redirect(op, lsi->lflows, &lsi->match,
-                                            &lsi->actions, op->lflow_ref,
-                                            lsi->ls_ports, lsi->bfd_ports);
+                                            &lsi->match,
+                                            &lsi->actions,
+                                            lsi->meter_groups, op->lflow_ref);
+    build_lrouter_ipv4_ip_input(op, lsi->lflows, &lsi->match,
+                                &lsi->actions, lsi->meter_groups,
+                                lsi->bfd_ports, op->lflow_ref);
+    build_lrouter_icmp_packet_toobig_admin_flows(op, lsi->lflows,
+                                                 &lsi->match,
+                                                 &lsi->actions,
+                                                 op->lflow_ref);
+    build_lrouter_routing_protocol_redirect(op, lsi->lflows,
+                                            &lsi->match,
+                                            &lsi->actions,
+                                            op->lflow_ref, lsi->ls_ports,
+                                            lsi->bfd_ports);
     build_ecmp_stateful_egr_flows_for_lrouter_port(op, lsi->lflows,
                                                    &lsi->match,
                                                    &lsi->actions,
@@ -20617,6 +20652,9 @@ build_lflows_thread(void *arg)
         }
         thread_lflow_counter = 0;
         if (lsi) {
+            struct lflow_op_context flow_ctx =
+                LFLOW_OP_CONTEXT_INITIALIZER(&lsi->match, &lsi->actions);
+
             /* Iterate over bucket ThreadID, ThreadID+size, ... */
             for (bnum = control->id;
                     bnum <= lsi->ls_datapaths->datapaths.mask;
@@ -20653,8 +20691,7 @@ build_lflows_thread(void *arg)
                     }
                     build_lswitch_and_lrouter_iterate_by_lsp(
                         op, lsi->ls_ports, lsi->lr_ports, lsi->meter_groups,
-                        &lsi->match, &lsi->actions, lsi->svc_monitor_mac,
-                        lsi->lflows);
+                        &flow_ctx, lsi->svc_monitor_mac, lsi->lflows);
                     build_lbnat_lflows_iterate_by_lsp(
                         op, lsi->lr_stateful_table, &lsi->match,
                         &lsi->actions, lsi->lflows);
@@ -20670,10 +20707,13 @@ build_lflows_thread(void *arg)
                         return NULL;
                     }
                     build_lswitch_and_lrouter_iterate_by_lrp(op, lsi);
-                    build_lbnat_lflows_iterate_by_lrp(
-                        op, lsi->lr_stateful_table, lsi->meter_groups,
-                        lsi->bfd_ports, &lsi->match, &lsi->actions,
-                        lsi->lflows);
+                    build_lbnat_lflows_iterate_by_lrp(op,
+                                                      lsi->lr_stateful_table,
+                                                      lsi->meter_groups,
+                                                      lsi->bfd_ports,
+                                                      &lsi->match,
+                                                      &lsi->actions,
+                                                      lsi->lflows);
                 }
             }
             for (bnum = control->id;
@@ -20703,14 +20743,15 @@ build_lflows_thread(void *arg)
                                                lsi->meter_groups,
                                                lsi->lr_datapaths,
                                                lsi->lr_stateful_table,
-                                               lsi->ls_ports,
-                                               &svc_mons_data,
-                                               &lsi->match, &lsi->actions);
+                                               lsi->ls_ports, &svc_mons_data,
+                                               &lsi->match,
+                                               &lsi->actions);
                     build_lswitch_flows_for_lb(lb_dps, lsi->lflows,
                                                lsi->meter_groups,
                                                lsi->ls_datapaths,
                                                &svc_mons_data,
-                                               &lsi->match, &lsi->actions);
+                                               &lsi->match,
+                                               &lsi->actions);
                 }
             }
             for (bnum = control->id;
@@ -20724,9 +20765,9 @@ build_lflows_thread(void *arg)
                     }
                     build_lr_stateful_flows(lr_stateful_rec, lsi->lr_datapaths,
                                             lsi->lflows, lsi->ls_ports,
-                                            &lsi->match, &lsi->actions,
-                                            lsi->meter_groups,
-                                            lsi->features);
+                                            &lsi->match,
+                                            &lsi->actions,
+                                            lsi->meter_groups, lsi->features);
                 }
             }
 
@@ -20915,10 +20956,10 @@ build_lswitch_and_lrouter_flows(
             .route_data = route_data,
             .route_tables = route_tables,
             .dp_route_policies = dp_route_policies,
-            .match = DS_EMPTY_INITIALIZER,
-            .actions = DS_EMPTY_INITIALIZER,
             .sbrec_acl_id_table = sbrec_acl_id_table,
         };
+        struct lflow_op_context flow_ctx =
+            LFLOW_OP_CONTEXT_INITIALIZER(&lsi.match, &lsi.actions);
 
         /* Combined build - all lflow generation from lswitch and lrouter
          * will move here and will be reogranized by iterator type.
@@ -20936,13 +20977,13 @@ build_lswitch_and_lrouter_flows(
             build_lswitch_and_lrouter_iterate_by_lsp(op, lsi.ls_ports,
                                                      lsi.lr_ports,
                                                      lsi.meter_groups,
-                                                     &lsi.match,
-                                                     &lsi.actions,
+                                                     &flow_ctx,
                                                      lsi.svc_monitor_mac,
                                                      lsi.lflows);
             build_lbnat_lflows_iterate_by_lsp(op, lsi.lr_stateful_table,
                                               &lsi.match,
-                                              &lsi.actions, lsi.lflows);
+                                              &lsi.actions,
+                                              lsi.lflows);
         }
         HMAP_FOR_EACH (op, key_node, lr_ports) {
             build_lswitch_and_lrouter_iterate_by_lrp(op, &lsi);
@@ -20957,19 +20998,21 @@ build_lswitch_and_lrouter_flows(
         stopwatch_start(LFLOWS_LBS_STOPWATCH_NAME, time_msec());
         HMAP_FOR_EACH (lb_dps, hmap_node, lb_dps_map) {
             build_lswitch_arp_nd_local_svc_mon(lb_dps, lsi.ls_ports,
-                                               lsi.svc_monitor_mac,
-                                               lsi.lflows, &lsi.actions,
+                                               lsi.svc_monitor_mac, lsi.lflows,
+                                               &lsi.actions,
                                                &lsi.match);
             build_lrouter_defrag_flows_for_lb(lb_dps, lsi.lflows,
-                                              lsi.lr_datapaths, &lsi.match);
+                                              lsi.lr_datapaths,
+                                              &lsi.match);
             build_lrouter_flows_for_lb(lb_dps, lsi.lflows, lsi.meter_groups,
                                        lsi.lr_datapaths, lsi.lr_stateful_table,
                                        lsi.ls_ports, svc_mons_data,
-                                       &lsi.match, &lsi.actions);
+                                       &lsi.match,
+                                       &lsi.actions);
             build_lswitch_flows_for_lb(lb_dps, lsi.lflows, lsi.meter_groups,
-                                       lsi.ls_datapaths,
-                                       svc_mons_data,
-                                       &lsi.match, &lsi.actions);
+                                       lsi.ls_datapaths, svc_mons_data,
+                                       &lsi.match,
+                                       &lsi.actions);
         }
         stopwatch_stop(LFLOWS_LBS_STOPWATCH_NAME, time_msec());
         stopwatch_start(LFLOWS_LR_STATEFUL_STOPWATCH_NAME, time_msec());
@@ -21181,8 +21224,6 @@ lflow_handle_northd_lr_changes(struct tracked_dps *tracked_lrs,
         .lflows = lflows,
         .route_data = lflow_input->route_data,
         .route_tables = lflow_input->route_tables,
-        .match = DS_EMPTY_INITIALIZER,
-        .actions = DS_EMPTY_INITIALIZER,
     };
     HMAPX_FOR_EACH (hmapx_node, &tracked_lrs->crupdated) {
         struct ovn_datapath *od = hmapx_node->data;
@@ -21192,8 +21233,8 @@ lflow_handle_northd_lr_changes(struct tracked_dps *tracked_lrs,
         hmapx_add(dirty_lflow_refs, od->datapath_lflows);
     }
 
-    ds_destroy(&lsi.actions);
     ds_destroy(&lsi.match);
+    ds_destroy(&lsi.actions);
 }
 
 void
@@ -21225,19 +21266,21 @@ lflow_handle_northd_port_changes(struct tracked_ovn_ports *trk_lsps,
         /* Generate new lflows. */
         struct ds match = DS_EMPTY_INITIALIZER;
         struct ds actions = DS_EMPTY_INITIALIZER;
+        struct lflow_op_context flow_ctx =
+            LFLOW_OP_CONTEXT_INITIALIZER(&match, &actions);
         build_lswitch_and_lrouter_iterate_by_lsp(op, lflow_input->ls_ports,
                                                  lflow_input->lr_ports,
                                                  lflow_input->meter_groups,
-                                                 &match, &actions,
+                                                 &flow_ctx,
                                                  lflow_input->svc_monitor_mac,
                                                  lflows);
         hmapx_add(dirty_lflow_refs, op->lflow_ref);
 
         /* Now regenerate the stateful lflows for 'op' */
         lflow_ref_unlink_lflows(op->stateful_lflow_ref, lflows);
-        build_lbnat_lflows_iterate_by_lsp(op,
-                                          lflow_input->lr_stateful_table,
-                                          &match, &actions, lflows);
+        build_lbnat_lflows_iterate_by_lsp(op, lflow_input->lr_stateful_table,
+                                          flow_ctx.match, flow_ctx.actions,
+                                          lflows);
         hmapx_add(dirty_lflow_refs, op->stateful_lflow_ref);
 
         ds_destroy(&match);
@@ -21251,18 +21294,20 @@ lflow_handle_northd_port_changes(struct tracked_ovn_ports *trk_lsps,
 
         struct ds match = DS_EMPTY_INITIALIZER;
         struct ds actions = DS_EMPTY_INITIALIZER;
+        struct lflow_op_context flow_ctx =
+            LFLOW_OP_CONTEXT_INITIALIZER(&match, &actions);
         build_lswitch_and_lrouter_iterate_by_lsp(op, lflow_input->ls_ports,
                                                  lflow_input->lr_ports,
                                                  lflow_input->meter_groups,
-                                                 &match, &actions,
+                                                 &flow_ctx,
                                                  lflow_input->svc_monitor_mac,
                                                  lflows);
         hmapx_add(dirty_lflow_refs, op->lflow_ref);
 
         /* Now generate the stateful lflows for 'op' */
-        build_lbnat_lflows_iterate_by_lsp(op,
-                                          lflow_input->lr_stateful_table,
-                                          &match, &actions, lflows);
+        build_lbnat_lflows_iterate_by_lsp(op, lflow_input->lr_stateful_table,
+                                          flow_ctx.match, flow_ctx.actions,
+                                          lflows);
         hmapx_add(dirty_lflow_refs, op->stateful_lflow_ref);
 
         ds_destroy(&match);

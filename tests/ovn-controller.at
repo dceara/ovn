@@ -4641,3 +4641,100 @@ OVN_CLEANUP([hv2], [hv1
 /No encap type and\/or ip on chassis 'hv1'. Deleting chassis/d])
 AT_CLEANUP
 ])
+
+OVN_FOR_EACH_NORTHD([
+AT_SETUP([ovn-controller - Generated inport key flows follow local bindings])
+
+ovn_start
+net_add n1
+sim_add hv1
+as hv1
+check ovs-vsctl add-br br-phys
+ovn_attach n1 br-phys 192.168.0.1
+
+i=0
+for port in p1 none; do
+    i=$((i + 1))
+    check ovn-nbctl ls-add ls$i -- set Logical_Switch ls$i \
+        other_config:requested-tnl-key=$i -- lsp-add ls$i anchor$i -- \
+        lsp-add ls$i "$port" -- set Logical_Switch_Port "$port" \
+        enabled=false options:requested-tnl-key=42
+    check ovs-vsctl add-port br-int anchor$i -- set Interface anchor$i \
+        external_ids:iface-id=anchor$i
+done
+check ovs-vsctl add-port br-int local -- set Interface local \
+    external_ids:iface-id=none
+check ovn-nbctl --wait=hv sync
+wait_for_ports_up anchor1 anchor2
+
+dp1=$(ovn-sbctl get Port_Binding p1 datapath)
+dp2=$(ovn-sbctl get Port_Binding none datapath)
+check_column 42 Port_Binding tunnel_key logical_port=p1
+check_column 42 Port_Binding tunnel_key logical_port=none
+check_row_count Logical_Flow 1 tags:inport_key=42
+flow42=$(fetch_column Logical_Flow _uuid tags:inport_key=42)
+AT_CHECK([ovn-sbctl get Logical_Flow "$flow42" match], [0], [dnl
+"__inport == 42"
+])
+printf '%s\n' "$dp1" "$dp2" | sort > group_dps
+check_group() {
+    local group=$(ovn-sbctl get Logical_Flow "$1" logical_dp_group)
+    AT_CHECK([ovn-sbctl --bare --columns=datapaths list Logical_DP_Group "$group" | \
+        tr ' ' '\n' | sort | diff -u group_dps -])
+}
+check_group "$flow42"
+
+installed_inport_flows() {
+    local cookie=$(ovn-debug uuid-to-cookie "$1")
+    ovs-ofctl dump-flows br-int cookie=$cookie/0xffffffff | \
+        sed -n 's/.*reg14=0x\([[0-9a-f]]*\),metadata=0x\([[0-9a-f]]*\) .*/\2 \1/p'
+}
+
+dnl Both datapaths remain local while the input port moves between them.
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [2 2a])
+check ovs-appctl -t ovn-controller inc-engine/clear-stats
+check ovs-vsctl set Interface local external_ids:iface-id=p1
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [1 2a])
+check_controller_engine_stats hv1 runtime_data norecompute compute
+check_controller_engine_stats hv1 lflow_output norecompute compute
+check ovs-vsctl set Interface local external_ids:iface-id=none
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [2 2a])
+
+dnl Changing one port key separates its rule from the existing row.
+check ovn-nbctl --wait=hv set Logical_Switch_Port none \
+    options:requested-tnl-key=43
+check_column 43 Port_Binding tunnel_key logical_port=none
+check_column "$flow42" Logical_Flow _uuid tags:inport_key=42
+check_column "$dp1" Logical_Flow logical_datapath tags:inport_key=42
+check_row_count Logical_Flow 1 tags:inport_key=43
+flow43=$(fetch_column Logical_Flow _uuid tags:inport_key=43)
+check_column "$dp2" Logical_Flow logical_datapath tags:inport_key=43
+OVS_WAIT_UNTIL([test -z "$(installed_inport_flows "$flow42")"])
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow43"], [2 2b])
+
+dnl Change only the key tag of one generated row.  Restart reconciliation
+dnl must replace that row even though its match and actions still agree.
+as northd
+OVS_APP_EXIT_AND_WAIT([ovn-northd])
+check ovn-sbctl set Logical_Flow "$flow43" tags:inport_key=44
+ovn_start_northd primary
+check ovn-nbctl --wait=hv sync
+as hv1
+check_column "$flow42" Logical_Flow _uuid tags:inport_key=42
+check_row_count Logical_Flow 0 tags:inport_key=44
+check_row_count Logical_Flow 1 tags:inport_key=43 'match="__inport == 43"'
+reconciled43=$(fetch_column Logical_Flow _uuid tags:inport_key=43)
+AT_CHECK([test "$flow43" != "$reconciled43"])
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$reconciled43"], [2 2b])
+
+check ovn-nbctl --wait=hv set Logical_Switch_Port none \
+    options:requested-tnl-key=42
+check_row_count Logical_Flow 1 tags:inport_key=42
+check_row_count Logical_Flow 0 tags:inport_key=43
+flow42=$(fetch_column Logical_Flow _uuid tags:inport_key=42)
+check_group "$flow42"
+OVS_WAIT_UNTIL_EQUAL([installed_inport_flows "$flow42"], [2 2a])
+
+OVN_CLEANUP([hv1])
+AT_CLEANUP
+])
