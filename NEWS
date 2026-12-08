@@ -15,6 +15,8 @@ Post v26.09.0
      from being emitted.
    - ovn-sbctl lflow-list and dump-flows display port names for annotated
      port keys. Use --raw to display the stored matches and actions.
+   - ovn-trace displays port names for annotated port keys in logical
+     flow matches and actions.
    - Incremental processing commands in ovn-appctl can select an engine
      by name with --engine=NAME. Use inc-engine/list-engines to discover
      names.

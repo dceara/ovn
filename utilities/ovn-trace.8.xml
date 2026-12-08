@@ -123,6 +123,13 @@
   </p>
 
   <p>
+    For logical flows marked with the <code>port_key_fields</code> tag,
+    matches and actions display port names in place of numeric port keys
+    when the keys resolve in the datapath being traced.  The names follow
+    the <code>--friendly-names</code> setting.
+  </p>
+
+  <p>
     The execution of OVN logical actions naturally forms a ``control stack''
     that resembles that of a program in conventional programming languages
     such as C or Java.  Because the <code>next</code> action that calls into
