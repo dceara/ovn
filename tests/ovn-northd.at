@@ -3656,6 +3656,12 @@ AT_CLEANUP
 
 OVN_FOR_EACH_NORTHD_NO_HV([
 AT_SETUP([Logical Flow Datapath Groups])
+
+dnl TODO(FDP-4744): Create many similarly configured logical switches and
+dnl logical routers with distinct port names and matching tunnel keys.  Verify
+dnl that equivalent flows share a Southbound logical datapath group.  Then
+dnl change a relevant tunnel key and verify that the affected flow leaves that
+dnl group while the other members still share it.
 ovn_start
 
 dnl No groups initially.
