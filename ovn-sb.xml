@@ -3099,9 +3099,7 @@ tcp.flags = RST;
     </column>
 
     <column name="tags">
-      Key-value pairs that provide additional information to help
-      ovn-controller processing the logical flow. Below are the tags used
-      by ovn-controller.
+      Key-value pairs with additional information about the logical flow.
 
       <dl>
         <dt>in_out_port</dt>
@@ -3117,6 +3115,44 @@ tcp.flags = RST;
           skip parsing flows that are not needed on the chassis. Failing to add
           the tag will affect efficiency, while adding wrong value will affect
           correctness.
+        </dd>
+        <dt>inport_key</dt>
+        <dd>
+          An optional hint for a logical switch or router flow whose match
+          requires a specific <code>inport</code>.  The value is the assigned
+          <ref table="Port_Binding" column="tunnel_key"/>, written in decimal.
+          <code>ovn-controller</code> tracks binding changes for the key in
+          each local datapath to which the flow applies.  For logical switch
+          ingress flows, it can also skip parsing the flow when that port is
+          nonlocal or absent.  The required input port must have this key in
+          each member of a logical datapath group.
+          <code>ovn-controller</code> ignores the tag if it cannot parse
+          the value as a nonzero unsigned decimal integer.
+          <code>in_out_port</code> takes precedence when present.
+        </dd>
+        <dt>outport_key</dt>
+        <dd>
+          An optional hint for a logical switch or router flow whose match
+          requires a specific <code>outport</code>.  The value is the assigned
+          <ref table="Port_Binding" column="tunnel_key"/>, written in decimal.
+          <code>ovn-controller</code> tracks binding changes for the key in
+          each local datapath to which the flow applies.  For logical switch
+          egress flows, it can also skip parsing the flow when that port is
+          nonlocal or absent.  The required output port must have this key in
+          each member of a logical datapath group.
+          <code>ovn-controller</code> ignores the tag if it cannot parse
+          the value as a nonzero unsigned decimal integer.  A flow can carry
+          both <code>inport_key</code> and <code>outport_key</code>.
+          <code>in_out_port</code> takes precedence over both when present.
+        </dd>
+        <dt>port_key_fields</dt>
+        <dd>
+          Indicates which columns contain whole-field equality tests or
+          assignments to decimal port keys using <code>__inport</code> or
+          <code>__outport</code>.  The value is <code>match</code>,
+          <code>actions</code>, or <code>both</code>.  Each such key in a
+          marked column refers to a <ref table="Port_Binding"
+          column="tunnel_key"/> in the datapath where the flow applies.
         </dd>
       </dl>
     </column>
