@@ -16,6 +16,9 @@
 #ifndef LFLOW_MGR_H
 #define LFLOW_MGR_H 1
 
+#include <inttypes.h>
+
+#include "include/openvswitch/dynamic-string.h"
 #include "include/openvswitch/hmap.h"
 #include "include/openvswitch/uuid.h"
 
@@ -80,7 +83,7 @@ struct lflow_table_add_args {
     uint16_t priority;
     const char *match;
     const char *actions;
-    const char *io_port;
+    struct ovn_lflow_tags tags;
     const char *ctrl_meter;
     const struct ovsdb_idl_row *stage_hint;
     const char *flow_desc;
@@ -103,7 +106,18 @@ void lflow_table_add_lflow(struct lflow_table_add_args *args);
  *
  * For now, only LS pipelines should use this argument
  */
-#define WITH_IO_PORT(IO_PORT) .io_port = IO_PORT
+#define WITH_IO_PORT(IO_PORT) \
+    .tags.io_port = (IO_PORT)
+
+#define WITH_TAG_INPORT_KEY(KEY) \
+    .tags.keys[LFLOW_TAG_INPORT_KEY] = (KEY)
+#define WITH_TAG_OUTPORT_KEY(KEY) \
+    .tags.keys[LFLOW_TAG_OUTPORT_KEY] = (KEY)
+#define WITH_TAG_INPORT_SET_KEY(KEY) \
+    .tags.keys[LFLOW_TAG_INPORT_SET_KEY] = (KEY)
+#define WITH_TAG_OUTPORT_SET_KEY(KEY) \
+    .tags.keys[LFLOW_TAG_OUTPORT_SET_KEY] = (KEY)
+
 #define WITH_CTRL_METER(CTRL_METER) .ctrl_meter = CTRL_METER
 #define WITH_DESC(FLOW_DESC) .flow_desc = FLOW_DESC
 

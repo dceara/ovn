@@ -846,4 +846,50 @@ parse_neigh_dynamic_redistribute(const struct smap *options);
 
 size_t *shuffled_range(size_t n);
 
+/* Tags stored into SB.Logical_Flow.tags:<tag> by northd when flows
+ * are synced. */
+#define MATCH_INPORT_FMT  "__inport == %"PRIu32
+#define MATCH_OUTPORT_FMT "__outport == %"PRIu32
+#define SET_INPORT_FMT    "__inport = %"PRIu32
+#define SET_OUTPORT_FMT   "__outport = %"PRIu32
+
+/* Supply an argument for a port format and record its tag in TAG.
+ * Use match tags for required comparisons only.  Use distinct
+ * tags for multiple port operands in one formatter call.
+ *
+ * The 'TAG' variable must be passed along to ovn_lflow_create()
+ * as an WITH_TAG_*() argument.  We currently try to partially
+ * enforce that by letting the compiler warn us if the 'TAG'
+ * variable is written but never read.
+ */
+#define MATCH_PORT_ARG(OP, TAG) \
+    ((TAG) = (OP)->tunnel_key, (OP)->tunnel_key)
+#define SET_PORT_ARG(OP, TAG) MATCH_PORT_ARG(OP, TAG)
+
+enum ovn_lflow_tag_type {
+    LFLOW_TAG_INPORT_KEY,
+    LFLOW_TAG_OUTPORT_KEY,
+    LFLOW_TAG_INPORT_SET_KEY,
+    LFLOW_TAG_OUTPORT_SET_KEY,
+    LFLOW_TAG_MAX,
+};
+
+struct ovn_lflow_tags {
+    char *io_port;
+    uint32_t keys[LFLOW_TAG_MAX];
+};
+
+struct ovn_lflow_tags ovn_lflow_tags_init(const struct smap *tags);
+struct ovn_lflow_tags ovn_lflow_tags_init_keys(const struct smap *tags);
+struct ovn_lflow_tags ovn_lflow_tags_clone(const struct ovn_lflow_tags *);
+bool ovn_lflow_tags_equal(const struct ovn_lflow_tags *,
+                          const struct ovn_lflow_tags *);
+uint32_t ovn_lflow_tags_key_get(const struct ovn_lflow_tags *,
+                                enum ovn_lflow_tag_type);
+void ovn_lflow_tags_store(const struct ovn_lflow_tags *tags, struct smap *m);
+void ovn_lflow_tags_sync(const struct ovn_lflow_tags *,
+                         const struct sbrec_logical_flow *);
+bool ovn_lflow_tags_validate(const struct ovn_lflow_tags *);
+void ovn_lflow_tags_destroy(struct ovn_lflow_tags *);
+
 #endif /* OVN_UTIL_H */
