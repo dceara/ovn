@@ -16,6 +16,7 @@
 #ifndef LFLOW_MGR_H
 #define LFLOW_MGR_H 1
 
+#include "include/openvswitch/dynamic-string.h"
 #include "include/openvswitch/hmap.h"
 #include "include/openvswitch/uuid.h"
 
@@ -71,6 +72,76 @@ bool lflow_ref_sync_lflows(struct lflow_ref *,
                            const struct sbrec_logical_flow_table *,
                            const struct sbrec_logical_dp_group_table *);
 
+struct lflow_builder_context_hints {
+    uint32_t inport_key;  /* Matched input port key, or zero. */
+    uint32_t outport_key; /* Matched output port key, or zero. */
+    bool inport_action;   /* True if the action assigns an input port key. */
+    bool outport_action;  /* True if the action assigns an output port key. */
+};
+
+/* Saved checkpoint including how long the current builder context match and
+ * actions are and also the exact hints at that position.  Useful in case
+ * multiple logical flows share the same "prefix" context.
+ */
+struct lflow_builder_checkpoint {
+    size_t match_len;
+    size_t actions_len;
+
+    struct lflow_builder_context_hints hints;
+};
+
+/* Lflow building context (match, actions and port key hints). */
+struct lflow_builder_context {
+    struct ds match;
+    struct ds actions;
+
+    struct lflow_builder_context_hints hints;
+    struct lflow_builder_checkpoint checkpoint;
+};
+
+/* Initialize with strings that remain valid for the life of the context. */
+#define LFLOW_BUILDER_CONTEXT_INITIALIZER { \
+    .match = DS_EMPTY_INITIALIZER,          \
+    .actions = DS_EMPTY_INITIALIZER         \
+}
+
+void lflow_builder_context_init(struct lflow_builder_context *);
+void lflow_builder_context_destroy(struct lflow_builder_context *);
+void lflow_builder_context_clear(struct lflow_builder_context *);
+void lflow_builder_context_clear_match(struct lflow_builder_context *);
+void lflow_builder_context_clear_actions(struct lflow_builder_context *);
+
+void lflow_builder_match_inport(struct lflow_builder_context *, uint32_t key);
+void lflow_builder_match_outport(struct lflow_builder_context *, uint32_t key);
+void lflow_builder_action_set_inport(struct lflow_builder_context *,
+                                     uint32_t key);
+void lflow_builder_action_set_outport(struct lflow_builder_context *,
+                                      uint32_t key);
+
+#define lflow_builder_put_format(CTX, MATCH_OR_ACTIONS, FMT, ...) \
+    ds_put_format(&(CTX)->MATCH_OR_ACTIONS, FMT, __VA_ARGS__)
+
+#define lflow_builder_put_valist(CTX, MATCH_OR_ACTIONS, FMT, ARGS) \
+    ds_put_format_valist(&(CTX)->MATCH_OR_ACTIONS, FMT, ARGS)
+
+#define lflow_builder_put_cstr(CTX, MATCH_OR_ACTIONS, STR) \
+    ds_put_cstr(&(CTX)->MATCH_OR_ACTIONS, STR)
+
+#define lflow_builder_put_char(CTX, MATCH_OR_ACTIONS, C) \
+    ds_put_char(&(CTX)->MATCH_OR_ACTIONS, C)
+
+#define lflow_builder_chomp(CTX, MATCH_OR_ACTIONS, C) \
+    ds_chomp(&(CTX)->MATCH_OR_ACTIONS, C)
+
+#define lflow_builder_cstr(CTX, MATCH_OR_ACTIONS) \
+    (ds_cstr(&(CTX)->MATCH_OR_ACTIONS))
+
+void lflow_builder_context_save(struct lflow_builder_context *);
+
+void lflow_builder_context_restore(struct lflow_builder_context *);
+void lflow_builder_context_clone(struct lflow_builder_context *dst,
+                                 const struct lflow_builder_context *src);
+
 struct lflow_table_add_args {
     struct lflow_table *table;
     const struct ovn_synced_datapath *sdp;
@@ -80,6 +151,7 @@ struct lflow_table_add_args {
     uint16_t priority;
     const char *match;
     const char *actions;
+    const struct lflow_builder_context *ctx;
     const char *io_port;
     const char *ctrl_meter;
     const struct ovsdb_idl_row *stage_hint;
@@ -104,6 +176,8 @@ void lflow_table_add_lflow(struct lflow_table_add_args *args);
  * For now, only LS pipelines should use this argument
  */
 #define WITH_IO_PORT(IO_PORT) .io_port = IO_PORT
+/* Use with the match and action strings from CTX. */
+#define WITH_CTX(CTX) .ctx = (CTX)
 #define WITH_CTRL_METER(CTRL_METER) .ctrl_meter = CTRL_METER
 #define WITH_DESC(FLOW_DESC) .flow_desc = FLOW_DESC
 
