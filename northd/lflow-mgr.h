@@ -16,6 +16,7 @@
 #ifndef LFLOW_MGR_H
 #define LFLOW_MGR_H 1
 
+#include "include/openvswitch/dynamic-string.h"
 #include "include/openvswitch/hmap.h"
 #include "include/openvswitch/uuid.h"
 
@@ -71,6 +72,32 @@ bool lflow_ref_sync_lflows(struct lflow_ref *,
                            const struct sbrec_logical_flow_table *,
                            const struct sbrec_logical_dp_group_table *);
 
+/* Port-key hints and pointers to caller-owned scratch strings. */
+struct lflow_op_context {
+    struct ds *match;      /* Match expression. */
+    struct ds *actions;    /* Action sequence. */
+    uint32_t inport_key;   /* Required input port key, or zero. */
+    uint32_t outport_key;  /* Required output port key, or zero. */
+    bool inport_action;    /* Assigns a literal input port key. */
+    bool outport_action;   /* Assigns a literal output port key. */
+};
+
+/* Initialize with strings that remain valid for the life of the context. */
+#define LFLOW_OP_CONTEXT_INITIALIZER(MATCH, ACTIONS) \
+    { .match = (MATCH), .actions = (ACTIONS) }
+
+void lflow_op_context_clear(struct lflow_op_context *);
+void lflow_op_context_clear_match(struct lflow_op_context *);
+void lflow_op_context_clear_actions(struct lflow_op_context *);
+void lflow_op_context_restore_unkeyed_match(struct lflow_op_context *,
+                                            size_t length);
+void lflow_op_context_clone_match(struct lflow_op_context *dst,
+                                  const struct lflow_op_context *src);
+void lflow_match_inport(struct lflow_op_context *, uint32_t key);
+void lflow_match_outport(struct lflow_op_context *, uint32_t key);
+void lflow_action_set_inport(struct lflow_op_context *, uint32_t key);
+void lflow_action_set_outport(struct lflow_op_context *, uint32_t key);
+
 struct lflow_table_add_args {
     struct lflow_table *table;
     const struct ovn_synced_datapath *sdp;
@@ -80,6 +107,7 @@ struct lflow_table_add_args {
     uint16_t priority;
     const char *match;
     const char *actions;
+    const struct lflow_op_context *ctx; /* Source of strings and key hints. */
     const char *io_port;
     const char *ctrl_meter;
     const struct ovsdb_idl_row *stage_hint;
@@ -104,6 +132,8 @@ void lflow_table_add_lflow(struct lflow_table_add_args *args);
  * For now, only LS pipelines should use this argument
  */
 #define WITH_IO_PORT(IO_PORT) .io_port = IO_PORT
+/* Use with the match and action strings from CTX. */
+#define WITH_CTX(CTX) .ctx = (CTX)
 #define WITH_CTRL_METER(CTRL_METER) .ctrl_meter = CTRL_METER
 #define WITH_DESC(FLOW_DESC) .flow_desc = FLOW_DESC
 

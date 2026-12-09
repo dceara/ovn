@@ -116,6 +116,8 @@ Post v26.09.0
      these will trigger a warning in ovn-northd and will be ignored.
      ovn-nbctl lr-policy-add will not allow policies with priority 0 to be
      added.
+   - ovn-controller accepts "inport_key" and "outport_key" logical flow tags
+     as datapath-relative input and output port hints.
 
 OVN v26.09.0 - xxx xx xxxx
 --------------------------
