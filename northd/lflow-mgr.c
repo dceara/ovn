@@ -1015,6 +1015,7 @@ lflow_builder_context_init(struct lflow_builder_context *ctx)
     ds_init(&ctx->match);
     ds_init(&ctx->actions);
     memset(&ctx->hints, 0, sizeof ctx->hints);
+    memset(&ctx->checkpoint, 0, sizeof ctx->checkpoint);
 }
 
 /* Destroy the builder context. */
@@ -1129,9 +1130,13 @@ void lflow_builder_context_clone(struct lflow_builder_context *dst,
 {
     ovs_assert(dst != src);
     ds_clear(&dst->match);
-    ds_put_cstr(&dst->match, src->match.string);
+    if (src->match.length) {
+        ds_put_buffer(&dst->match, src->match.string, src->match.length);
+    }
     ds_clear(&dst->actions);
-    ds_put_cstr(&dst->actions, src->actions.string);
+    if (src->actions.length) {
+        ds_put_buffer(&dst->actions, src->actions.string, src->actions.length);
+    }
     dst->hints = src->hints;
     dst->checkpoint = src->checkpoint;
 }
