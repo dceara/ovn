@@ -11667,7 +11667,7 @@ build_lswitch_external_port(struct ovn_port *op,
 static void
 build_lswitch_destination_lookup_bmcast(struct ovn_datapath *od,
                                         struct lflow_table *lflows,
-                                        struct ds *actions,
+                                        struct lflow_builder_context *ctx,
                                         const struct shash *meter_groups,
                                         struct lflow_ref *lflow_ref)
 {
@@ -11683,11 +11683,9 @@ build_lswitch_destination_lookup_bmcast(struct ovn_datapath *od,
     struct mcast_switch_info *mcast_sw_info = &od->mcast_info.sw;
 
     if (mcast_sw_info->enabled) {
-        ds_clear(actions);
-        ds_put_cstr(actions, "igmp;");
         /* Punt IGMP traffic to controller. */
         ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, 100,
-                      "flags.igmp_loopback == 0 && igmp", ds_cstr(actions),
+                      "flags.igmp_loopback == 0 && igmp", "igmp;",
                       lflow_ref,
                       WITH_CTRL_METER(copp_meter_get(COPP_IGMP,
                                                      od->nbs->copp,
@@ -11696,7 +11694,7 @@ build_lswitch_destination_lookup_bmcast(struct ovn_datapath *od,
         /* Punt MLD traffic to controller. */
         ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, 100,
                       "flags.igmp_loopback == 0 && (mldv1 || mldv2)",
-                      ds_cstr(actions), lflow_ref,
+                      "igmp;", lflow_ref,
                       WITH_CTRL_METER(copp_meter_get(COPP_IGMP,
                                                      od->nbs->copp,
                                                      meter_groups)));
@@ -11745,25 +11743,26 @@ build_lswitch_destination_lookup_bmcast(struct ovn_datapath *od,
      * IGMP relay enabled (mcast_relay=true).  Such routers will always
      * drop IP multicast in lr_in_ip_input anyway.
      */
-    ds_clear(actions);
+    lflow_builder_context_clear(ctx);
     if (mcast_sw_info->flood_relay) {
-        ds_put_cstr(actions,
-                    "clone { "
-                        "outport = \""MC_MROUTER_FLOOD"\"; "
-                        "output; "
-                    "}; ");
+        lflow_builder_put_cstr(ctx, actions,
+                               "clone { "
+                                   "outport = \""MC_MROUTER_FLOOD"\"; "
+                                   "output; "
+                               "}; ");
     }
     if (mcast_sw_info->flood_static) {
-        ds_put_cstr(actions,
-                    "clone { "
-                        "outport = \""MC_STATIC"\"; "
-                        "output; "
-                    "}; ");
+        lflow_builder_put_cstr(ctx, actions,
+                               "clone { "
+                                   "outport = \""MC_STATIC"\"; "
+                                   "output; "
+                               "}; ");
     }
-    ds_put_cstr(actions, "outport = \""MC_FLOOD_L2"\"; output;");
+    lflow_builder_put_cstr(ctx, actions,
+                           "outport = \""MC_FLOOD_L2"\"; output;");
     ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, 71,
                   "eth.mcast && ip",
-                  ds_cstr(actions), lflow_ref);
+                  lflow_builder_cstr(ctx, actions), lflow_ref);
 
     /* Non-{arp,ip} L2 multicast traffic should not be sent to router
      * ports since these packets will be discarded in the router pipeline.
@@ -11775,7 +11774,8 @@ build_lswitch_destination_lookup_bmcast(struct ovn_datapath *od,
 /* Ingress table 30: destination lookup, multicast handling (priority 80). */
 static void
 build_mcast_flood_lswitch(struct ovn_datapath *od, struct lflow_table *lflows,
-                          struct ds *actions, struct lflow_ref *lflow_ref)
+                          struct lflow_builder_context *ctx,
+                          struct lflow_ref *lflow_ref)
 {
     ovs_assert(od->nbs);
     struct mcast_switch_info *mcast_sw_info = &od->mcast_info.sw;
@@ -11783,7 +11783,7 @@ build_mcast_flood_lswitch(struct ovn_datapath *od, struct lflow_table *lflows,
         return;
     }
 
-    ds_clear(actions);
+    lflow_builder_context_clear(ctx);
 
     /* Forward unregistered IP multicast to routers with relay enabled
      * and to any ports configured to flood IP multicast traffic.
@@ -11791,15 +11791,16 @@ build_mcast_flood_lswitch(struct ovn_datapath *od, struct lflow_table *lflows,
      * handled by the L2 multicast flow.
      */
     if (mcast_sw_info->flood_relay) {
-        ds_put_cstr(actions,
-                    "clone { "
-                        "outport = \""MC_MROUTER_FLOOD"\"; "
-                        "output; "
-                    "}; ");
+        lflow_builder_put_cstr(ctx, actions,
+                               "clone { "
+                                   "outport = \""MC_MROUTER_FLOOD"\"; "
+                                   "output; "
+                               "}; ");
     }
 
     if (mcast_sw_info->flood_static) {
-        ds_put_cstr(actions, "outport =\""MC_STATIC"\"; output;");
+        lflow_builder_put_cstr(ctx, actions,
+                               "outport =\""MC_STATIC"\"; output;");
     }
 
     /* Explicitly drop the traffic if relay or static flooding
@@ -11807,11 +11808,12 @@ build_mcast_flood_lswitch(struct ovn_datapath *od, struct lflow_table *lflows,
      */
     if (!mcast_sw_info->flood_relay &&
         !mcast_sw_info->flood_static) {
-        ds_put_cstr(actions, debug_drop_action());
+        lflow_builder_put_cstr(ctx, actions, debug_drop_action());
     }
 
     ovn_lflow_add(lflows, od, S_SWITCH_IN_L2_LKUP, 80,
-                  "ip4.mcast || ip6.mcast", ds_cstr(actions), lflow_ref);
+                  "ip4.mcast || ip6.mcast", lflow_builder_cstr(ctx, actions),
+                  lflow_ref);
 }
 
 
@@ -14464,7 +14466,8 @@ lrouter_nat_get_priority(const struct ovn_datapath *od,
  */
 static inline void
 lrouter_nat_add_ext_ip_match(const struct ovn_datapath *od,
-                             struct lflow_table *lflows, struct ds *match,
+                             struct lflow_table *lflows,
+                             struct lflow_builder_context *ctx,
                              const struct nbrec_nat *nat,
                              bool is_v6, bool is_src, int cidr_bits,
                              struct lflow_ref *lflow_ref)
@@ -14475,12 +14478,13 @@ lrouter_nat_add_ext_ip_match(const struct ovn_datapath *od,
     ovs_assert(allowed_ext_ips || exempted_ext_ips);
 
     if (allowed_ext_ips) {
-        ds_put_format(match, " && ip%s.%s == $%s",
-                      is_v6 ? "6" : "4",
-                      is_src ? "src" : "dst",
-                      allowed_ext_ips->name);
+        lflow_builder_put_format(ctx, match, " && ip%s.%s == $%s",
+                                 is_v6 ? "6" : "4",
+                                 is_src ? "src" : "dst",
+                                 allowed_ext_ips->name);
     } else if (exempted_ext_ips) {
-        struct ds match_exempt = DS_EMPTY_INITIALIZER;
+        struct lflow_builder_context exempt_ctx =
+            LFLOW_BUILDER_CONTEXT_INITIALIZER;
         const struct ovn_stage *stage = is_src
             ? S_ROUTER_IN_DNAT
             : S_ROUTER_OUT_SNAT;
@@ -14502,15 +14506,17 @@ lrouter_nat_add_ext_ip_match(const struct ovn_datapath *od,
         uint16_t priority =
                 lrouter_nat_get_priority(od, nat, is_src, cidr_bits) + 2;
 
-        ds_clone(&match_exempt, match);
-        ds_put_format(&match_exempt, " && ip%s.%s == $%s",
-                      is_v6 ? "6" : "4",
-                      is_src ? "src" : "dst",
-                      exempted_ext_ips->name);
+        lflow_builder_context_clone(&exempt_ctx, ctx);
+        lflow_builder_put_format(&exempt_ctx, match,
+                                 " && ip%s.%s == $%s",
+                                 is_v6 ? "6" : "4",
+                                 is_src ? "src" : "dst",
+                                 exempted_ext_ips->name);
 
-        ovn_lflow_add(lflows, od, stage, priority, ds_cstr(&match_exempt),
+        ovn_lflow_add(lflows, od, stage, priority,
+                      lflow_builder_cstr(&exempt_ctx, match),
                       "next;", lflow_ref, WITH_HINT(&nat->header_));
-        ds_destroy(&match_exempt);
+        lflow_builder_context_destroy(&exempt_ctx);
     }
 }
 
@@ -15175,11 +15181,11 @@ build_gateway_get_l2_hdr_size(struct ovn_port *op)
 /* All 'gateway_mtu' and 'gateway_mtu_bypass' flows should be built with this
  * function.
  */
-static void OVS_PRINTF_FORMAT(10, 11)
+static void OVS_PRINTF_FORMAT(9, 10)
 build_gateway_mtu_flow(struct lflow_table *lflows, struct ovn_port *op,
                        const struct ovn_stage *stage, uint16_t prio_low,
-                       uint16_t prio_high, struct ds *match,
-                       struct ds *actions, const struct ovsdb_idl_row *hint,
+                       uint16_t prio_high, struct lflow_builder_context *ctx,
+                       const struct ovsdb_idl_row *hint,
                        struct lflow_ref *lflow_ref,
                        const char *extra_actions_fmt, ...)
 {
@@ -15188,33 +15194,40 @@ build_gateway_mtu_flow(struct lflow_table *lflows, struct ovn_port *op,
     va_list extra_actions_args;
     va_start(extra_actions_args, extra_actions_fmt);
 
-    ds_clear(actions);
+    lflow_builder_context_clear_actions(ctx);
     if (gw_mtu > 0) {
         int l2_hdr_size = build_gateway_get_l2_hdr_size(op);
-        ds_put_format(actions, REGBIT_PKT_LARGER" = check_pkt_larger(%d); ",
-                      gw_mtu + l2_hdr_size);
+        lflow_builder_put_format(ctx, actions,
+                                 REGBIT_PKT_LARGER" = check_pkt_larger(%d); ",
+                                 gw_mtu + l2_hdr_size);
     }
 
-    ds_put_format_valist(actions, extra_actions_fmt, extra_actions_args);
-    ovn_lflow_add(lflows, op->od, stage, prio_low, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(hint));
+    lflow_builder_put_valist(ctx, actions, extra_actions_fmt,
+                             extra_actions_args);
+    ovn_lflow_add(lflows, op->od, stage, prio_low,
+                  lflow_builder_cstr(ctx, match),
+                  lflow_builder_cstr(ctx, actions),
+                  lflow_ref,
+                  WITH_HINT(hint));
 
     if (gw_mtu > 0) {
-        ds_clear(actions);
-        ds_put_format_valist(actions, extra_actions_fmt,
-                             extra_actions_args);
-        ds_put_cstr(match, " && (arp");
+        lflow_builder_context_clear_actions(ctx);
+        lflow_builder_put_valist(ctx, actions, extra_actions_fmt,
+                                 extra_actions_args);
+        lflow_builder_put_cstr(ctx, match, " && (arp");
 
         const char *gw_mtu_bypass = smap_get(&op->nbrp->options,
                                              "gateway_mtu_bypass");
         if (gw_mtu_bypass) {
-            ds_put_format(match, " || %s", gw_mtu_bypass);
+            lflow_builder_put_format(ctx, match, " || %s", gw_mtu_bypass);
         }
 
-        ds_put_char(match, ')');
+        lflow_builder_put_char(ctx, match, ')');
 
-        ovn_lflow_add(lflows, op->od, stage, prio_high, ds_cstr(match),
-                      ds_cstr(actions), lflow_ref, WITH_HINT(hint));
+        ovn_lflow_add(lflows, op->od, stage, prio_high,
+                      lflow_builder_cstr(ctx, match),
+                      lflow_builder_cstr(ctx, actions),
+                      lflow_ref, WITH_HINT(hint));
     }
     va_end(extra_actions_args);
 }
@@ -15246,7 +15259,7 @@ consider_l3dgw_port_is_centralized(struct ovn_port *op)
 static void
 build_adm_ctrl_flows_for_lrouter_port(
         struct ovn_port *op, struct lflow_table *lflows,
-        struct ds *match, struct ds *actions,
+        struct lflow_builder_context *ctx,
         struct lflow_ref *lflow_ref)
 {
     ovs_assert(op->nbrp);
@@ -15255,11 +15268,11 @@ build_adm_ctrl_flows_for_lrouter_port(
         /* Override shared reply admission on transit routers.  Other
          * routers reject disabled inports through the default drop. */
         if (op->od->is_transit_router) {
-            ds_clear(match);
-            ds_put_format(match, "inport == %s", op->json_key);
+            lflow_builder_context_clear(ctx);
+            lflow_builder_put_format(ctx, match, "inport == %s", op->json_key);
             ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ADMISSION, 60,
-                          ds_cstr(match), debug_drop_action(), lflow_ref,
-                          WITH_HINT(&op->nbrp->header_));
+                          lflow_builder_cstr(ctx, match), debug_drop_action(),
+                          lflow_ref, WITH_HINT(&op->nbrp->header_));
         }
         return;
     }
@@ -15279,31 +15292,33 @@ build_adm_ctrl_flows_for_lrouter_port(
      * This will save us from having to match on inport further down in
      * the pipeline.
      */
-    ds_clear(match);
-    ds_put_format(match, "eth.mcast && inport == %s", op->json_key);
-    ds_clear(actions);
-    ds_put_format(actions, REG_INPORT_ETH_ADDR " = %s; next;",
-                  op->lrp_networks.ea_s);
-    ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ADMISSION, 50, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&op->nbrp->header_));
+    lflow_builder_context_clear(ctx);
+    lflow_builder_put_format(ctx, match, "eth.mcast && inport == %s",
+                             op->json_key);
+    lflow_builder_put_format(ctx, actions, REG_INPORT_ETH_ADDR " = %s; next;",
+                             op->lrp_networks.ea_s);
+    ovn_lflow_add(lflows, op->od, S_ROUTER_IN_ADMISSION, 50,
+                  lflow_builder_cstr(ctx, match),
+                  lflow_builder_cstr(ctx, actions),
+                  lflow_ref, WITH_HINT(&op->nbrp->header_));
 
-    ds_clear(match);
-    ds_put_cstr(match, "eth.dst == ");
+    lflow_builder_context_clear_match(ctx);
+    lflow_builder_put_cstr(ctx, match, "eth.dst == ");
     if (op->peer && !eth_addr_is_zero(op->peer->proxy_arp_addrs.ea)) {
-        ds_put_format(match,
-                      "{ %s, %s }",
-                      op->peer->proxy_arp_addrs.ea_s,
-                      op->lrp_networks.ea_s);
+        lflow_builder_put_format(ctx, match,
+                                 "{ %s, %s }",
+                                 op->peer->proxy_arp_addrs.ea_s,
+                                 op->lrp_networks.ea_s);
     } else {
-        ds_put_format(match, "%s", op->lrp_networks.ea_s);
+        lflow_builder_put_format(ctx, match, "%s", op->lrp_networks.ea_s);
     }
-    ds_put_format(match, " && inport == %s", op->json_key);
+    lflow_builder_put_format(ctx, match, " && inport == %s", op->json_key);
     if (consider_l3dgw_port_is_centralized(op)) {
-        ds_put_format(match, " && is_chassis_resident(%s)",
-                      op->cr_port->json_key);
+        lflow_builder_put_format(ctx, match, " && is_chassis_resident(%s)",
+                                 op->cr_port->json_key);
     }
     build_gateway_mtu_flow(lflows, op, S_ROUTER_IN_ADMISSION, 50, 55,
-                           match, actions, &op->nbrp->header_,
+                           ctx, &op->nbrp->header_,
                            lflow_ref,
                            REG_INPORT_ETH_ADDR " = %s; next;",
                            op->lrp_networks.ea_s);
@@ -15315,7 +15330,7 @@ build_adm_ctrl_flows_for_lrouter_port(
 static void
 build_neigh_learning_flows_for_lrouter(
         struct ovn_datapath *od, struct lflow_table *lflows,
-        struct ds *match, struct ds *actions,
+        struct lflow_builder_context *ctx,
         const struct shash *meter_groups,
         struct lflow_ref *lflow_ref)
 {
@@ -15360,29 +15375,33 @@ build_neigh_learning_flows_for_lrouter(
     const char *flood = od->is_transit_router ? "flood_remote; " : "";
     bool learn_from_arp_request = smap_get_bool(&od->nbr->options,
         "always_learn_from_arp_request", true);
-    ds_clear(actions);
-    ds_put_format(actions, REGBIT_LOOKUP_NEIGHBOR_RESULT
-                  " = lookup_arp(inport, arp.spa, arp.sha); %s%snext;",
-                  learn_from_arp_request ? "" :
-                  REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" = 1; ", flood);
+    lflow_builder_context_clear(ctx);
+    lflow_builder_put_format(
+        ctx, actions, REGBIT_LOOKUP_NEIGHBOR_RESULT
+        " = lookup_arp(inport, arp.spa, arp.sha); %s%snext;",
+        learn_from_arp_request ? "" :
+        REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" = 1; ", flood);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 100,
-                  "arp.op == 2", ds_cstr(actions), lflow_ref);
+                  "arp.op == 2", lflow_builder_cstr(ctx, actions), lflow_ref);
 
-    ds_clear(actions);
-    ds_put_format(actions, REGBIT_LOOKUP_NEIGHBOR_RESULT
-                  " = lookup_nd(inport, nd.target, nd.tll); %s%snext;",
-                  learn_from_arp_request ? "" :
-                  REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" = 1; ", flood);
+    lflow_builder_context_clear(ctx);
+    lflow_builder_put_format(
+        ctx, actions, REGBIT_LOOKUP_NEIGHBOR_RESULT
+        " = lookup_nd(inport, nd.target, nd.tll); %s%snext;",
+        learn_from_arp_request ? "" :
+        REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" = 1; ", flood);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 100, "nd_na",
-                  ds_cstr(actions), lflow_ref);
+                  lflow_builder_cstr(ctx, actions), lflow_ref);
 
-    ds_clear(actions);
-    ds_put_format(actions, REGBIT_LOOKUP_NEIGHBOR_RESULT
-                  " = lookup_nd(inport, nd.target, eth.src); %s%snext;",
-                  learn_from_arp_request ? "" :
-                  REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" = 1; ", flood);
+    lflow_builder_context_clear(ctx);
+    lflow_builder_put_format(ctx, actions,
+        REGBIT_LOOKUP_NEIGHBOR_RESULT
+        " = lookup_nd(inport, nd.target, eth.src); %s%snext;",
+        learn_from_arp_request ? "" :
+        REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" = 1; ", flood);
     ovn_lflow_add(lflows, od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 105,
-                  "nd_na && nd.tll == 0", ds_cstr(actions), lflow_ref);
+                  "nd_na && nd.tll == 0", lflow_builder_cstr(ctx, actions),
+                  lflow_ref);
 
     if (!learn_from_arp_request) {
         /* Add flow to skip GARP LLA if we don't know it already.
@@ -15392,26 +15411,28 @@ build_neigh_learning_flows_for_lrouter(
          *   an invoking Neighbor Solicitation or, if the
          *   solicitation's Source Address is the unspecified
          *   address, the all-nodes multicast address. */
-        ds_clear(actions);
-        ds_put_format(actions, REGBIT_LOOKUP_NEIGHBOR_RESULT
-                               " = lookup_nd(inport, nd.target, nd.tll); "
-                               REGBIT_LOOKUP_NEIGHBOR_IP_RESULT
-                               " = lookup_nd_ip(inport, nd.target); %snext;",
-                               flood);
+        lflow_builder_context_clear(ctx);
+        lflow_builder_put_format(ctx, actions,
+            REGBIT_LOOKUP_NEIGHBOR_RESULT
+            " = lookup_nd(inport, nd.target, nd.tll); "
+            REGBIT_LOOKUP_NEIGHBOR_IP_RESULT
+            " = lookup_nd_ip(inport, nd.target); %snext;",
+            flood);
         ovn_lflow_add(lflows, od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 110,
                       "nd_na && ip6.src == fe80::/10 && ip6.dst == ff00::/8",
-                      ds_cstr(actions), lflow_ref);
+                      lflow_builder_cstr(ctx, actions), lflow_ref);
 
-        ds_clear(actions);
-        ds_put_format(actions, REGBIT_LOOKUP_NEIGHBOR_RESULT
-                               " = lookup_nd(inport, nd.target, eth.src); "
-                               REGBIT_LOOKUP_NEIGHBOR_IP_RESULT
-                               " = lookup_nd_ip(inport, nd.target); %snext;",
-                               flood);
+        lflow_builder_context_clear(ctx);
+        lflow_builder_put_format(ctx, actions,
+            REGBIT_LOOKUP_NEIGHBOR_RESULT
+            " = lookup_nd(inport, nd.target, eth.src); "
+            REGBIT_LOOKUP_NEIGHBOR_IP_RESULT
+            " = lookup_nd_ip(inport, nd.target); %snext;",
+            flood);
         ovn_lflow_add(lflows, od, S_ROUTER_IN_LOOKUP_NEIGHBOR, 115,
                       "nd_na && nd.tll == 0 && "
                       "ip6.src == fe80::/10 && ip6.dst == ff00::/8",
-                      ds_cstr(actions), lflow_ref);
+                      lflow_builder_cstr(ctx, actions), lflow_ref);
     }
 
     /* For other packet types, we can skip neighbor learning.
@@ -15422,12 +15443,13 @@ build_neigh_learning_flows_for_lrouter(
 
     /* Flows for LEARN_NEIGHBOR. */
     /* Skip Neighbor learning if not required. */
-    ds_clear(match);
-    ds_put_format(match, REGBIT_LOOKUP_NEIGHBOR_RESULT" == 1%s",
-                  learn_from_arp_request ? "" :
-                  " || "REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" == 0");
+    lflow_builder_context_clear(ctx);
+    lflow_builder_put_format(ctx, match,
+        REGBIT_LOOKUP_NEIGHBOR_RESULT" == 1%s",
+        learn_from_arp_request ? "" :
+        " || "REGBIT_LOOKUP_NEIGHBOR_IP_RESULT" == 0");
     ovn_lflow_add(lflows, od, S_ROUTER_IN_LEARN_NEIGHBOR, 100,
-                  ds_cstr(match), "mac_cache_use; next;",
+                  lflow_builder_cstr(ctx, match), "mac_cache_use; next;",
                   lflow_ref);
 
     ovn_lflow_add(lflows, od, S_ROUTER_IN_LEARN_NEIGHBOR, 90, "arp",
@@ -15845,7 +15867,7 @@ build_lrouter_ip_mcast_igmp_mld(struct ovn_igmp_group *igmp_group,
 static void
 build_mcast_lookup_flows_for_lrouter(struct ovn_datapath *od,
                                      struct lflow_table *lflows,
-                                     struct ds *match,
+                                     struct lflow_builder_context *ctx,
                                      struct lflow_ref *lflow_ref)
 {
     ovs_assert(od->nbr);
@@ -15872,18 +15894,20 @@ build_mcast_lookup_flows_for_lrouter(struct ovn_datapath *od,
          */
         struct ovn_port *op;
         HMAP_FOR_EACH (op, dp_node, &od->ports) {
-            ds_clear(match);
-            ds_put_format(match, "eth.src == %s && igmp",
+            lflow_builder_context_clear(ctx);
+            lflow_builder_put_format(ctx, match, "eth.src == %s && igmp",
                           op->lrp_networks.ea_s);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_ROUTING, 10550,
-                          ds_cstr(match), debug_drop_action(),
+                          lflow_builder_cstr(ctx, match),
+                          debug_drop_action(),
                           lflow_ref);
 
-            ds_clear(match);
-            ds_put_format(match, "eth.src == %s && (mldv1 || mldv2)",
-                          op->lrp_networks.ea_s);
+            lflow_builder_context_clear(ctx);
+            lflow_builder_put_format(ctx, match,
+                                     "eth.src == %s && (mldv1 || mldv2)",
+                                     op->lrp_networks.ea_s);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_ROUTING, 10550,
-                          ds_cstr(match), debug_drop_action(),
+                          lflow_builder_cstr(ctx, match), debug_drop_action(),
                           lflow_ref);
         }
 
@@ -16524,7 +16548,7 @@ build_arp_nd_lflow_for_lsp_svc_hc(struct ovn_port *op,
 
 static void
 create_icmp_need_frag_lflow(const struct ovn_port *op, int mtu,
-                            struct ds *actions, struct ds *match,
+                            struct lflow_builder_context *ctx,
                             const char *meter, struct lflow_table *lflows,
                             struct lflow_ref *lflow_ref,
                             const struct ovn_stage *stage, uint16_t priority,
@@ -16539,33 +16563,39 @@ create_icmp_need_frag_lflow(const struct ovn_port *op, int mtu,
     const char *ip = is_ipv6
                      ? op->lrp_networks.ipv6_addrs[0].addr_s
                      : op->lrp_networks.ipv4_addrs[0].addr_s;
-    size_t match_len = match->length;
+    lflow_builder_context_save(ctx);
 
-    ds_put_format(match, " && ip%c && "REGBIT_PKT_LARGER
-                  " && "REGBIT_EGRESS_LOOPBACK" == 0", is_ipv6 ? '6' : '4');
+    lflow_builder_put_format(ctx, match, " && ip%c && "REGBIT_PKT_LARGER
+                             " && "REGBIT_EGRESS_LOOPBACK" == 0",
+                             is_ipv6 ? '6' : '4');
 
     if (*extra_match) {
-        ds_put_format(match, " && %s", extra_match);
+        lflow_builder_put_format(ctx, match, " && %s", extra_match);
     }
 
-    ds_clear(actions);
-    ds_put_format(actions,
-                  is_ipv6 ? ICMP6_NEED_FRAG_FORMAT : ICMP4_NEED_FRAG_FORMAT,
-                  extra_action, op->lrp_networks.ea_s, ip,
-                  mtu, ovn_stage_get_table(S_ROUTER_IN_ADMISSION));
+    lflow_builder_context_clear_actions(ctx);
+    lflow_builder_put_format(ctx, actions,
+                             is_ipv6
+                             ? ICMP6_NEED_FRAG_FORMAT
+                             : ICMP4_NEED_FRAG_FORMAT,
+                             extra_action, op->lrp_networks.ea_s, ip,
+                             mtu, ovn_stage_get_table(S_ROUTER_IN_ADMISSION));
 
-    ovn_lflow_add(lflows, op->od, stage, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_CTRL_METER(meter),
+    ovn_lflow_add(lflows, op->od, stage, priority,
+                  lflow_builder_cstr(ctx, match),
+                  lflow_builder_cstr(ctx, actions),
+                  lflow_ref, WITH_CTRL_METER(meter),
                   WITH_HINT(&op->nbrp->header_));
 
-    ds_truncate(match, match_len);
+    lflow_builder_context_restore(ctx);
 }
 
 static void
 build_icmperr_pkt_big_flows(struct ovn_port *op, int mtu,
                             struct lflow_table *lflows,
-                            const struct shash *meter_groups, struct ds *match,
-                            struct ds *actions, const struct ovn_stage *stage,
+                            const struct shash *meter_groups,
+                            struct lflow_builder_context *ctx,
+                            const struct ovn_stage *stage,
                             struct ovn_port *outport,
                             const char *ct_state_match,
                             struct lflow_ref *lflow_ref)
@@ -16575,27 +16605,28 @@ build_icmperr_pkt_big_flows(struct ovn_port *op, int mtu,
     const char *ipv6_meter = copp_meter_get(COPP_ICMP6_ERR, op->od->nbr->copp,
                                             meter_groups);
 
-    ds_clear(match);
-    ds_put_format(match, "inport == %s", op->json_key);
+    lflow_builder_context_clear(ctx);
+    lflow_builder_put_format(ctx, match, "inport == %s", op->json_key);
 
     if (outport) {
         ovs_assert(ct_state_match);
 
-        ds_put_format(match, " && outport == %s", outport->json_key);
+        lflow_builder_put_format(ctx, match, " && outport == %s",
+                                 outport->json_key);
 
-        create_icmp_need_frag_lflow(op, mtu, actions, match, ipv4_meter,
+        create_icmp_need_frag_lflow(op, mtu, ctx, ipv4_meter,
                                     lflows, lflow_ref, stage, 160, false,
                                     ct_state_match,
                                     "flags.icmp_snat = 1; ");
-        create_icmp_need_frag_lflow(op, mtu, actions, match, ipv6_meter,
+        create_icmp_need_frag_lflow(op, mtu, ctx, ipv6_meter,
                                     lflows, lflow_ref, stage, 160, true,
                                     ct_state_match,
                                     "flags.icmp_snat = 1; ");
     }
 
-    create_icmp_need_frag_lflow(op, mtu, actions, match, ipv4_meter, lflows,
+    create_icmp_need_frag_lflow(op, mtu, ctx, ipv4_meter, lflows,
                                 lflow_ref, stage, 150, false, "", "");
-    create_icmp_need_frag_lflow(op, mtu, actions, match, ipv6_meter, lflows,
+    create_icmp_need_frag_lflow(op, mtu, ctx, ipv6_meter, lflows,
                                 lflow_ref, stage, 150, true, "", "");
 }
 
@@ -16604,7 +16635,7 @@ build_check_pkt_len_flows_for_lrp(struct ovn_port *op,
                                   struct lflow_table *lflows,
                                   const struct hmap *lr_ports,
                                   const struct shash *meter_groups,
-                                  struct ds *match, struct ds *actions,
+                                  struct lflow_builder_context *ctx,
                                   struct lflow_ref *lflow_ref,
                                   const struct chassis_features *features)
 {
@@ -16613,20 +16644,20 @@ build_check_pkt_len_flows_for_lrp(struct ovn_port *op,
         return;
     }
 
-    ds_clear(match);
-    ds_put_format(match, "outport == %s", op->json_key);
+    lflow_builder_context_clear(ctx);
+    lflow_builder_put_format(ctx, match, "outport == %s", op->json_key);
     const char *mtu_flow_action = features->ct_state_save
                                   ? REG_CT_STATE " = ct_state_save(); next;"
                                   : "next;";
     build_gateway_mtu_flow(lflows, op, S_ROUTER_IN_CHK_PKT_LEN, 50, 55,
-                           match, actions, &op->nbrp->header_, lflow_ref,
+                           ctx, &op->nbrp->header_, lflow_ref,
                            "%s", mtu_flow_action);
 
     /* Ingress errors are local, but the remote-outport size check above
      * still runs before tunneling. */
     if (!is_transit_router_port(op)) {
         build_icmperr_pkt_big_flows(op, gw_mtu, lflows, meter_groups,
-                                    match, actions, S_ROUTER_IN_IP_INPUT,
+                                    ctx, S_ROUTER_IN_IP_INPUT,
                                     NULL, NULL, lflow_ref);
     }
 
@@ -16646,7 +16677,7 @@ build_check_pkt_len_flows_for_lrp(struct ovn_port *op,
 
         /* egress traffic */
         build_icmperr_pkt_big_flows(rp, gw_mtu, lflows, meter_groups,
-                                    match, actions, S_ROUTER_IN_LARGER_PKTS,
+                                    ctx, S_ROUTER_IN_LARGER_PKTS,
                                     op, ct_match, lflow_ref);
     }
     free(ct_match);
@@ -16676,7 +16707,7 @@ static void
 build_check_pkt_len_flows_for_lrouter(
         struct ovn_datapath *od, struct lflow_table *lflows,
         const struct hmap *lr_ports,
-        struct ds *match, struct ds *actions,
+        struct lflow_builder_context *ctx,
         const struct shash *meter_groups,
         struct lflow_ref *lflow_ref,
         const struct chassis_features *features)
@@ -16696,7 +16727,7 @@ build_check_pkt_len_flows_for_lrouter(
             continue;
         }
         build_check_pkt_len_flows_for_lrp(rp, lflows, lr_ports, meter_groups,
-                                          match, actions, lflow_ref, features);
+                                          ctx, lflow_ref, features);
     }
 }
 
@@ -17962,26 +17993,29 @@ build_lrouter_ipv4_ip_input_for_lbnats(
 
 static void
 build_lrouter_in_unsnat_match(const struct ovn_datapath *od,
-                              const struct nbrec_nat *nat, struct ds *match,
+                              const struct nbrec_nat *nat,
+                              struct lflow_builder_context *ctx,
                               bool distributed_nat, bool is_v6,
                               struct ovn_port *l3dgw_port)
 {
-    ds_clear(match);
+    lflow_builder_context_clear(ctx);
 
-    ds_put_format(match, "ip && ip%c.dst == %s",
-                  is_v6 ? '6' : '4', nat->external_ip);
+    lflow_builder_put_format(ctx, match, "ip && ip%c.dst == %s",
+                             is_v6 ? '6' : '4', nat->external_ip);
 
     if (!od->is_gw_router) {
         /* Distributed router. */
 
         /* Traffic received on l3dgw_port is subject to NAT. */
-        ds_put_format(match, " && inport == %s", l3dgw_port->json_key);
+        lflow_builder_put_format(ctx, match,
+                                 " && inport == %s", l3dgw_port->json_key);
 
         if (!distributed_nat && !vector_is_empty(&od->l3dgw_ports)) {
             /* Flows for NAT rules that are centralized are only
              * programmed on the gateway chassis. */
-            ds_put_format(match, " && is_chassis_resident(%s)",
-                          l3dgw_port->cr_port->json_key);
+            lflow_builder_put_format(ctx, match,
+                                     " && is_chassis_resident(%s)",
+                                     l3dgw_port->cr_port->json_key);
         }
     }
 }
@@ -17990,7 +18024,7 @@ static void
 build_lrouter_in_unsnat_stateless_flow(struct lflow_table *lflows,
                                        const struct ovn_datapath *od,
                                        const struct ovn_nat *nat_entry,
-                                       struct ds *match,
+                                       struct lflow_builder_context *ctx,
                                        bool distributed_nat, bool is_v6,
                                        struct ovn_port *l3dgw_port,
                                        struct lflow_ref *lflow_ref)
@@ -18002,10 +18036,11 @@ build_lrouter_in_unsnat_stateless_flow(struct lflow_table *lflows,
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = od->is_gw_router ? 90 : 100;
 
-    build_lrouter_in_unsnat_match(od, nat, match, distributed_nat, is_v6,
+    build_lrouter_in_unsnat_match(od, nat, ctx, distributed_nat, is_v6,
                                   l3dgw_port);
 
-    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, priority, ds_cstr(match),
+    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, priority,
+                  lflow_builder_cstr(ctx, match),
                   "next;", lflow_ref, WITH_HINT(&nat->header_));
 }
 
@@ -18013,7 +18048,8 @@ static void
 build_lrouter_in_unsnat_in_czone_flow(struct lflow_table *lflows,
                                       const struct ovn_datapath *od,
                                       const struct ovn_nat *nat_entry,
-                                      struct ds *match, bool distributed_nat,
+                                      struct lflow_builder_context *ctx,
+                                      bool distributed_nat,
                                       bool is_v6, struct ovn_port *l3dgw_port,
                                       struct lflow_ref *lflow_ref)
 {
@@ -18022,31 +18058,36 @@ build_lrouter_in_unsnat_in_czone_flow(struct lflow_table *lflows,
     }
 
     const struct nbrec_nat *nat = nat_entry->nb;
-    build_lrouter_in_unsnat_match(od, nat, match, distributed_nat, is_v6,
+    build_lrouter_in_unsnat_match(od, nat, ctx, distributed_nat, is_v6,
                                   l3dgw_port);
 
     /* We're adding two flows: one matching on "M1 && flags.loopback == 0" and
      * the second one matching on "M1 && flags.loopback == 1 && M2".
      * Reuse the common part of the match string.
      */
-    size_t common_match_len = match->length;
+    lflow_builder_context_save(ctx);
 
-    ds_put_cstr(match, " && flags.loopback == 0");
-    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, 100, ds_cstr(match),
+    lflow_builder_put_cstr(ctx, match, " && flags.loopback == 0");
+    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, 100,
+                  lflow_builder_cstr(ctx, match),
                   "ct_snat_in_czone;", lflow_ref, WITH_HINT(&nat->header_));
 
-    ds_truncate(match, common_match_len);
+    lflow_builder_context_restore(ctx);
     /* Update common zone match for the hairpin traffic. */
-    ds_put_cstr(match, " && flags.loopback == 1 && flags.use_snat_zone == 1");
+    lflow_builder_put_cstr(ctx, match,
+                           " && flags.loopback == 1"
+                           " && flags.use_snat_zone == 1");
 
-    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, 100, ds_cstr(match),
+    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, 100,
+                  lflow_builder_cstr(ctx, match),
                   "ct_snat;", lflow_ref, WITH_HINT(&nat->header_));
 }
 
 static void
 build_lrouter_in_unsnat_flow(struct lflow_table *lflows,
                              const struct ovn_datapath *od,
-                             const struct ovn_nat *nat_entry, struct ds *match,
+                             const struct ovn_nat *nat_entry,
+                             struct lflow_builder_context *ctx,
                              bool distributed_nat, bool is_v6,
                              struct ovn_port *l3dgw_port,
                              struct lflow_ref *lflow_ref)
@@ -18058,10 +18099,11 @@ build_lrouter_in_unsnat_flow(struct lflow_table *lflows,
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = od->is_gw_router ? 90 : 100;
 
-    build_lrouter_in_unsnat_match(od, nat, match, distributed_nat, is_v6,
+    build_lrouter_in_unsnat_match(od, nat, ctx, distributed_nat, is_v6,
                                   l3dgw_port);
 
-    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, priority, ds_cstr(match),
+    ovn_lflow_add(lflows, od, S_ROUTER_IN_UNSNAT, priority,
+                  lflow_builder_cstr(ctx, match),
                   "ct_snat;", lflow_ref, WITH_HINT(&nat->header_));
 }
 
@@ -18071,8 +18113,8 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
                            const struct lr_nat_record *lrnat_rec,
                            const struct ovn_nat *nat_entry,
                            const struct shash *meter_groups,
-                           struct ds *match,
-                           struct ds *actions, bool distributed_nat,
+                           struct lflow_builder_context *ctx,
+                           bool distributed_nat,
                            int cidr_bits, bool is_v6,
                            struct ovn_port *l3dgw_port, bool stateless,
                            struct lflow_ref *lflow_ref)
@@ -18084,8 +18126,7 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
         return;
     }
 
-    ds_clear(match);
-    ds_clear(actions);
+    lflow_builder_context_clear(ctx);
 
     const struct nbrec_nat *nat = nat_entry->nb;
     const char *nat_action = lrouter_use_common_zone(od)
@@ -18093,49 +18134,54 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
                              : "ct_dnat";
     uint16_t priority = lrouter_nat_get_priority(od, nat, true, cidr_bits);
 
-    ds_put_format(match, "ip && ip%c.dst == %s", is_v6 ? '6' : '4',
-                  nat->external_ip);
+    lflow_builder_put_format(ctx, match,
+                             "ip && ip%c.dst == %s", is_v6 ? '6' : '4',
+                             nat->external_ip);
 
     if (od->is_gw_router) {
         if (!lport_addresses_is_empty(&lrnat_rec->dnat_force_snat_addrs)) {
             /* Indicate to the future tables that a DNAT has taken
              * place and a force SNAT needs to be done in the
              * Egress SNAT table. */
-            ds_put_cstr(actions, "flags.force_snat_for_dnat = 1; ");
+            lflow_builder_put_cstr(ctx, actions,
+                                   "flags.force_snat_for_dnat = 1; ");
         }
 
         /* Packet when it goes from the initiator to destination.
         * We need to set flags.loopback because the router can
         * send the packet back through the same interface. */
-        ds_put_cstr(actions, "flags.loopback = 1; ");
+        lflow_builder_put_cstr(ctx, actions, "flags.loopback = 1; ");
     } else {
         /* Distributed router. */
 
         /* Traffic received on l3dgw_port is subject to NAT. */
-        ds_put_format(match, " && inport == %s", l3dgw_port->json_key);
+        lflow_builder_put_format(ctx, match, " && inport == %s",
+                                 l3dgw_port->json_key);
         if (!distributed_nat && !vector_is_empty(&od->l3dgw_ports)) {
             /* Flows for NAT rules that are centralized are only
             * programmed on the gateway chassis. */
-            ds_put_format(match, " && is_chassis_resident(%s)",
-                          l3dgw_port->cr_port->json_key);
+            lflow_builder_put_format(ctx, match, " && is_chassis_resident(%s)",
+                                     l3dgw_port->cr_port->json_key);
         }
     }
 
     if (nat->allowed_ext_ips || nat->exempted_ext_ips) {
-        lrouter_nat_add_ext_ip_match(od, lflows, match, nat,
+        lrouter_nat_add_ext_ip_match(od, lflows, ctx, nat,
                                      is_v6, true, cidr_bits,
                                      lflow_ref);
     }
 
     if (stateless) {
-        ds_put_format(actions, "ip%c.dst=%s; next;",
-                      is_v6 ? '6' : '4', nat->logical_ip);
+        lflow_builder_put_format(ctx, actions, "ip%c.dst=%s; next;",
+                                 is_v6 ? '6' : '4', nat->logical_ip);
     } else {
-        ds_put_format(actions, "%s(%s", nat_action, nat->logical_ip);
+        lflow_builder_put_format(ctx, actions, "%s(%s",
+                                 nat_action, nat->logical_ip);
         if (nat->external_port_range[0]) {
-            ds_put_format(actions, ",%s", nat->external_port_range);
+            lflow_builder_put_format(ctx, actions, ",%s",
+                                     nat->external_port_range);
         }
-        ds_put_format(actions, ");");
+        lflow_builder_put_cstr(ctx, actions, ");");
     }
 
     /* For stateless DNAT, the action above only rewrites the outer IPv4
@@ -18163,10 +18209,10 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
         const char *icmp4_meter = copp_meter_get(COPP_ICMP4_ERR,
                                                  od->nbr->copp,
                                                  meter_groups);
-        size_t match_len = match->length;
+        lflow_builder_context_save(ctx);
 
-        ds_put_cstr(match,
-                    " && icmp4 && icmp4.type == {3, 11, 12}");
+        lflow_builder_put_cstr(ctx, match,
+                               " && icmp4 && icmp4.type == {3, 11, 12}");
 
         struct ds icmp_err_acts = DS_EMPTY_INITIALIZER;
         ds_put_format(&icmp_err_acts,
@@ -18174,20 +18220,23 @@ build_lrouter_in_dnat_flow(struct lflow_table *lflows,
                       nat->logical_ip, nat->logical_ip);
 
         ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, priority + 1,
-                      ds_cstr(match), ds_cstr(&icmp_err_acts), lflow_ref,
+                      lflow_builder_cstr(ctx, match),
+                      ds_cstr(&icmp_err_acts), lflow_ref,
                       WITH_CTRL_METER(icmp4_meter),
                       WITH_HINT(&nat->header_));
 
-        ds_truncate(match, match_len);
+        lflow_builder_context_restore(ctx);
         ds_destroy(&icmp_err_acts);
     }
 
     if (nat->match[0]) {
-        ds_put_format(match, " && (%s)", nat->match);
+        lflow_builder_put_format(ctx, match, " && (%s)", nat->match);
     }
 
-    ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+    ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, priority,
+                  lflow_builder_cstr(ctx, match),
+                  lflow_builder_cstr(ctx, actions),
+                  lflow_ref, WITH_HINT(&nat->header_));
 
 }
 
@@ -18308,41 +18357,42 @@ static void
 build_lrouter_out_snat_match(struct lflow_table *lflows,
                              const struct ovn_datapath *od,
                              const struct nbrec_nat *nat,
-                             struct ds *match,
+                             struct lflow_builder_context *ctx,
                              bool distributed_nat, int cidr_bits,
                              bool is_v6,
                              struct ovn_port *l3dgw_port,
                              struct lflow_ref *lflow_ref,
                              bool is_reverse)
 {
-    ds_clear(match);
+    lflow_builder_context_clear_match(ctx);
 
-    ds_put_format(match, "ip && ip%c.%s == %s",
-                  is_v6 ? '6' : '4',
-                  is_reverse ? "dst" : "src",
-                  nat->logical_ip);
+    lflow_builder_put_format(ctx, match, "ip && ip%c.%s == %s",
+                             is_v6 ? '6' : '4',
+                             is_reverse ? "dst" : "src",
+                             nat->logical_ip);
 
     if (!od->is_gw_router) {
         /* Distributed router. */
-        ds_put_format(match, " && %s == %s",
-                      is_reverse ? "inport" : "outport",
-                      l3dgw_port->json_key);
+        lflow_builder_put_format(ctx, match, " && %s == %s",
+                                 is_reverse ? "inport" : "outport",
+                                 l3dgw_port->json_key);
         if (!vector_is_empty(&od->l3dgw_ports)) {
-            ds_put_format(match, " && is_chassis_resident(\"%s\")",
-                          distributed_nat
-                          ? nat->logical_port
-                          : l3dgw_port->cr_port->key);
+            lflow_builder_put_format(ctx, match,
+                                     " && is_chassis_resident(\"%s\")",
+                                     distributed_nat
+                                     ? nat->logical_port
+                                     : l3dgw_port->cr_port->key);
         }
     }
 
     if (nat->allowed_ext_ips || nat->exempted_ext_ips) {
-        lrouter_nat_add_ext_ip_match(od, lflows, match, nat,
+        lrouter_nat_add_ext_ip_match(od, lflows, ctx, nat,
                                      is_v6, is_reverse, cidr_bits,
                                      lflow_ref);
     }
 
     if (nat->match[0]) {
-        ds_put_format(match, " && (%s)", nat->match);
+        lflow_builder_put_format(ctx, match, " && (%s)", nat->match);
     }
 }
 
@@ -18350,7 +18400,7 @@ static void
 build_lrouter_out_snat_stateless_flow(struct lflow_table *lflows,
                                       const struct ovn_datapath *od,
                                       const struct ovn_nat *nat_entry,
-                                      struct ds *match, struct ds *actions,
+                                      struct lflow_builder_context *ctx,
                                       bool distributed_nat,
                                       struct eth_addr mac, int cidr_bits,
                                       bool is_v6, struct ovn_port *l3dgw_port,
@@ -18360,32 +18410,34 @@ build_lrouter_out_snat_stateless_flow(struct lflow_table *lflows,
         return;
     }
 
-    ds_clear(actions);
+    lflow_builder_context_clear(ctx);
 
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = lrouter_nat_get_priority(od, nat, false, cidr_bits);
-    build_lrouter_out_snat_match(lflows, od, nat, match, distributed_nat,
+    build_lrouter_out_snat_match(lflows, od, nat, ctx, distributed_nat,
                                  cidr_bits, is_v6, l3dgw_port, lflow_ref,
                                  false);
 
     if (!od->is_gw_router && distributed_nat) {
-        ds_put_format(actions, "eth.src = "ETH_ADDR_FMT"; ",
-                      ETH_ADDR_ARGS(mac));
+        lflow_builder_put_format(ctx, actions, "eth.src = "ETH_ADDR_FMT"; ",
+                                 ETH_ADDR_ARGS(mac));
     }
 
-    ds_put_format(actions, "ip%c.src=%s; next;",
-                  is_v6 ? '6' : '4', nat->external_ip);
+    lflow_builder_put_format(ctx, actions, "ip%c.src=%s; next;",
+                             is_v6 ? '6' : '4', nat->external_ip);
 
-    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority,
+                  lflow_builder_cstr(ctx, match),
+                  lflow_builder_cstr(ctx, actions),
+                  lflow_ref, WITH_HINT(&nat->header_));
 }
 
 static void
 build_lrouter_out_snat_in_czone_flow(struct lflow_table *lflows,
                                      const struct ovn_datapath *od,
                                      const struct ovn_nat *nat_entry,
-                                     struct ds *match,
-                                     struct ds *actions, bool distributed_nat,
+                                     struct lflow_builder_context *ctx,
+                                     bool distributed_nat,
                                      struct eth_addr mac, int cidr_bits,
                                      bool is_v6, struct ovn_port *l3dgw_port,
                                      struct lflow_ref *lflow_ref)
@@ -18394,44 +18446,49 @@ build_lrouter_out_snat_in_czone_flow(struct lflow_table *lflows,
         return;
     }
 
-    ds_clear(actions);
+    lflow_builder_context_clear(ctx);
 
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = lrouter_nat_get_priority(od, nat, false, cidr_bits);
     struct ds zone_actions = DS_EMPTY_INITIALIZER;
 
-    build_lrouter_out_snat_match(lflows, od, nat, match, distributed_nat,
+    build_lrouter_out_snat_match(lflows, od, nat, ctx, distributed_nat,
                                  cidr_bits, is_v6, l3dgw_port,
                                  lflow_ref, false);
 
     if (distributed_nat) {
-        ds_put_format(actions, "eth.src = "ETH_ADDR_FMT"; ",
+        lflow_builder_put_format(ctx, actions, "eth.src = "ETH_ADDR_FMT"; ",
                       ETH_ADDR_ARGS(mac));
         ds_put_format(&zone_actions, "eth.src = "ETH_ADDR_FMT"; ",
                       ETH_ADDR_ARGS(mac));
     }
-    ds_put_format(match, " && (!ct.trk || !ct.rpl)");
+    lflow_builder_put_cstr(ctx, match, " && (!ct.trk || !ct.rpl)");
 
     ds_put_cstr(&zone_actions, REGBIT_DST_NAT_IP_LOCAL" = 0; ");
 
-    ds_put_format(actions, "ct_snat_in_czone(%s", nat->external_ip);
+    lflow_builder_put_format(ctx, actions, "ct_snat_in_czone(%s",
+                             nat->external_ip);
     ds_put_format(&zone_actions, "ct_snat(%s", nat->external_ip);
 
     if (nat->external_port_range[0]) {
-        ds_put_format(actions, ",%s", nat->external_port_range);
+        lflow_builder_put_format(ctx, actions, ",%s",
+                                 nat->external_port_range);
         ds_put_format(&zone_actions, ",%s", nat->external_port_range);
     }
 
-    ds_put_cstr(actions, ");");
+    lflow_builder_put_cstr(ctx, actions, ");");
     ds_put_cstr(&zone_actions, ");");
 
-    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority,
+                  lflow_builder_cstr(ctx, match),
+                  lflow_builder_cstr(ctx, actions),
+                  lflow_ref, WITH_HINT(&nat->header_));
 
-    ds_put_cstr(match, " && "REGBIT_DST_NAT_IP_LOCAL" == 1");
+    lflow_builder_put_cstr(ctx, match, " && "REGBIT_DST_NAT_IP_LOCAL" == 1");
 
-    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority + 1, ds_cstr(match),
-                  ds_cstr(&zone_actions), lflow_ref, WITH_HINT(&nat->header_));
+    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority + 1,
+                  lflow_builder_cstr(ctx, match), ds_cstr(&zone_actions),
+                  lflow_ref, WITH_HINT(&nat->header_));
 
     ds_destroy(&zone_actions);
 }
@@ -18439,8 +18496,9 @@ build_lrouter_out_snat_in_czone_flow(struct lflow_table *lflows,
 static void
 build_lrouter_out_snat_flow(struct lflow_table *lflows,
                             const struct ovn_datapath *od,
-                            const struct ovn_nat *nat_entry, struct ds *match,
-                            struct ds *actions, bool distributed_nat,
+                            const struct ovn_nat *nat_entry,
+                            struct lflow_builder_context *ctx,
+                            bool distributed_nat,
                             struct eth_addr mac, int cidr_bits, bool is_v6,
                             struct ovn_port *l3dgw_port,
                             struct lflow_ref *lflow_ref, bool commit_all,
@@ -18450,29 +18508,32 @@ build_lrouter_out_snat_flow(struct lflow_table *lflows,
         return;
     }
 
-    ds_clear(actions);
+    lflow_builder_context_clear(ctx);
 
     const struct nbrec_nat *nat = nat_entry->nb;
     uint16_t priority = lrouter_nat_get_priority(od, nat, false, cidr_bits);
 
-    build_lrouter_out_snat_match(lflows, od, nat, match, distributed_nat,
+    build_lrouter_out_snat_match(lflows, od, nat, ctx, distributed_nat,
                                  cidr_bits, is_v6, l3dgw_port, lflow_ref,
                                  false);
 
     if (!od->is_gw_router && distributed_nat) {
-        ds_put_format(actions, "eth.src = "ETH_ADDR_FMT"; ",
-                      ETH_ADDR_ARGS(mac));
+        lflow_builder_put_format(ctx, actions, "eth.src = "ETH_ADDR_FMT"; ",
+                                 ETH_ADDR_ARGS(mac));
     }
-    ds_put_cstr(match, " && (!ct.trk || !ct.rpl)");
+    lflow_builder_put_cstr(ctx, match, " && (!ct.trk || !ct.rpl)");
 
-    ds_put_format(actions, "ct_snat(%s", nat->external_ip);
+    lflow_builder_put_format(ctx, actions, "ct_snat(%s", nat->external_ip);
     if (nat->external_port_range[0]) {
-        ds_put_format(actions, ",%s", nat->external_port_range);
+        lflow_builder_put_format(ctx, actions,
+                                 ",%s", nat->external_port_range);
     }
-    ds_put_format(actions, ");");
+    lflow_builder_put_cstr(ctx, actions, ");");
 
-    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority, ds_cstr(match),
-                  ds_cstr(actions), lflow_ref, WITH_HINT(&nat->header_));
+    ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority,
+                  lflow_builder_cstr(ctx, match),
+                  lflow_builder_cstr(ctx, actions),
+                  lflow_ref, WITH_HINT(&nat->header_));
 
     /* For the SNAT networks, we need to make sure that connections are
      * properly tracked so we can decide whether to perform SNAT on traffic
@@ -18496,31 +18557,35 @@ build_lrouter_out_snat_flow(struct lflow_table *lflows,
         /* For traffic that comes from the SNAT network, initiate CT state
          * from the correct zone, before entering S_ROUTER_OUT_SNAT to allow
          * matching on various CT states.*/
-        ds_clear(actions);
-        ds_put_format(actions, "ct_next(%s);", zone);
+        lflow_builder_context_clear_actions(ctx);
+        lflow_builder_put_format(ctx, actions, "ct_next(%s);", zone);
         ovn_lflow_add(lflows, od, S_ROUTER_OUT_POST_UNDNAT, 70 + prio_offset,
-                      ds_cstr(match), ds_cstr(actions),
+                      lflow_builder_cstr(ctx, match),
+                      lflow_builder_cstr(ctx, actions),
                       lflow_ref);
 
-        build_lrouter_out_snat_match(lflows, od, nat, match,
+        build_lrouter_out_snat_match(lflows, od, nat, ctx,
                                      distributed_nat, cidr_bits, is_v6,
                                      l3dgw_port, lflow_ref, true);
-        size_t match_any_state_len = match->length;
-        ds_put_cstr(match, " && (!ct.trk || !ct.rpl)");
-        ds_clear(actions);
-        ds_put_format(actions, "ct_%s;", zone);
+        lflow_builder_context_save(ctx);
+        lflow_builder_put_cstr(ctx, match, " && (!ct.trk || !ct.rpl)");
+        lflow_builder_context_clear_actions(ctx);
+        lflow_builder_put_format(ctx, actions, "ct_%s;", zone);
         ovn_lflow_add(lflows, od, S_ROUTER_OUT_SNAT, priority + prio_offset,
-                      ds_cstr(match), ds_cstr(actions),
+                      lflow_builder_cstr(ctx, match),
+                      lflow_builder_cstr(ctx, actions),
                       lflow_ref);
 
         /* New traffic that goes into the SNAT network is committed to the
          * correct CT zone to avoid SNAT-ing replies.*/
-        ds_truncate(match, match_any_state_len);
-        ds_put_cstr(match, " && ct.new");
-        ds_clear(actions);
-        ds_put_format(actions, "ct_commit_to_zone(%s);", zone);
+        lflow_builder_context_restore(ctx);
+        lflow_builder_put_cstr(ctx, match, " && ct.new");
+        lflow_builder_context_clear_actions(ctx);
+        lflow_builder_put_format(ctx, actions, "ct_commit_to_zone(%s);", zone);
         ovn_lflow_add(lflows, od, S_ROUTER_OUT_POST_SNAT,
-                      priority + prio_offset, ds_cstr(match), ds_cstr(actions),
+                      priority + prio_offset,
+                      lflow_builder_cstr(ctx, match),
+                      lflow_builder_cstr(ctx, actions),
                       lflow_ref);
     }
 }
@@ -18529,22 +18594,24 @@ static void
 build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                                         const struct nbrec_nat *nat,
                                         const struct ovn_datapath *od,
-                                        bool is_v6, struct ds *match,
-                                        struct ds *actions, int mtu,
-                                        struct ovn_port *l3dgw_port,
+                                        bool is_v6,
+                                        struct lflow_builder_context *ctx,
+                                        int mtu, struct ovn_port *l3dgw_port,
                                         const struct shash *meter_groups,
                                         struct lflow_ref *lflow_ref)
 {
-        ds_clear(match);
-        ds_put_format(match, "inport == %s && "REGBIT_PKT_LARGER
-                      " && "REGBIT_EGRESS_LOOPBACK" == 0",
-                      l3dgw_port->json_key);
+        lflow_builder_context_clear(ctx);
+        lflow_builder_put_format(ctx, match,
+            "inport == %s && "REGBIT_PKT_LARGER
+            " && "REGBIT_EGRESS_LOOPBACK" == 0",
+            l3dgw_port->json_key);
 
-        ds_clear(actions);
         if (!is_v6) {
-            ds_put_format(match, " && ip4 && ip4.dst == %s", nat->external_ip);
+            lflow_builder_put_format(ctx, match,
+                                     " && ip4 && ip4.dst == %s",
+                                     nat->external_ip);
             /* Set icmp4.frag_mtu to gw_mtu */
-            ds_put_format(actions,
+            lflow_builder_put_format(ctx, actions,
                 "icmp4_error {"
                 REGBIT_EGRESS_LOOPBACK" = 1; "
                 REGBIT_PKT_LARGER" = 0; "
@@ -18561,15 +18628,19 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 nat->external_ip,
                 mtu, l3dgw_port->json_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
-                          ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          lflow_builder_cstr(ctx, match),
+                          lflow_builder_cstr(ctx, actions),
+                          lflow_ref,
                           WITH_CTRL_METER(copp_meter_get(COPP_ICMP4_ERR,
                                                          od->nbr->copp,
                                                          meter_groups)),
                           WITH_HINT(&nat->header_));
         } else {
-            ds_put_format(match, " && ip6 && ip6.dst == %s", nat->external_ip);
+            lflow_builder_put_format(ctx, match,
+                                     " && ip6 && ip6.dst == %s",
+                                     nat->external_ip);
             /* Set icmp6.frag_mtu to gw_mtu */
-            ds_put_format(actions,
+            lflow_builder_put_format(ctx, actions,
                 "icmp6_error {"
                 REGBIT_EGRESS_LOOPBACK" = 1; "
                 REGBIT_PKT_LARGER" = 0; "
@@ -18586,7 +18657,9 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
                 nat->external_ip,
                 mtu, l3dgw_port->json_key);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 160,
-                          ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          lflow_builder_cstr(ctx, match),
+                          lflow_builder_cstr(ctx, actions),
+                          lflow_ref,
                           WITH_CTRL_METER(copp_meter_get(COPP_ICMP6_ERR,
                                                          od->nbr->copp,
                                                          meter_groups)),
@@ -18597,8 +18670,9 @@ build_lrouter_ingress_nat_check_pkt_len(struct lflow_table *lflows,
 static void
 build_lrouter_ingress_flow(struct lflow_table *lflows,
                            const struct ovn_datapath *od,
-                           const struct ovn_nat *nat_entry, struct ds *match,
-                           struct ds *actions, struct eth_addr mac,
+                           const struct ovn_nat *nat_entry,
+                           struct lflow_builder_context *ctx,
+                           struct eth_addr mac,
                            bool distributed_nat, bool is_v6,
                            struct ovn_port *l3dgw_port,
                            const struct shash *meter_groups,
@@ -18606,12 +18680,13 @@ build_lrouter_ingress_flow(struct lflow_table *lflows,
 {
     const struct nbrec_nat *nat = nat_entry->nb;
     if (!vector_is_empty(&od->l3dgw_ports) && nat_entry->type == SNAT) {
-        ds_clear(match);
-        ds_put_format(
+        lflow_builder_context_clear(ctx);
+        lflow_builder_put_format(ctx,
             match, "inport == %s && %s == %s",
             l3dgw_port->json_key,
             is_v6 ? "ip6.src" : "ip4.src", nat->external_ip);
-        ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 120, ds_cstr(match),
+        ovn_lflow_add(lflows, od, S_ROUTER_IN_IP_INPUT, 120,
+                      lflow_builder_cstr(ctx, match),
                       "next;", lflow_ref, WITH_HINT(&nat->header_));
     }
     /* Logical router ingress table 0:
@@ -18626,22 +18701,22 @@ build_lrouter_ingress_flow(struct lflow_table *lflows,
         */
         int gw_mtu = smap_get_int(&l3dgw_port->nbrp->options,
                                   "gateway_mtu", 0);
-        ds_clear(match);
-        ds_put_format(match,
-                      "eth.dst == "ETH_ADDR_FMT" && inport == %s"
-                      " && is_chassis_resident(\"%s\")",
-                      ETH_ADDR_ARGS(mac),
-                      l3dgw_port->json_key,
-                      nat->logical_port);
+        lflow_builder_context_clear(ctx);
+        lflow_builder_put_format(ctx, match,
+            "eth.dst == "ETH_ADDR_FMT" && inport == %s"
+            " && is_chassis_resident(\"%s\")",
+            ETH_ADDR_ARGS(mac),
+            l3dgw_port->json_key,
+            nat->logical_port);
         build_gateway_mtu_flow(lflows, l3dgw_port,
                                S_ROUTER_IN_ADMISSION, 50, 55,
-                               match, actions, &nat->header_,
+                               ctx, &nat->header_,
                                lflow_ref,
                                REG_INPORT_ETH_ADDR " = %s; next;",
                                l3dgw_port->lrp_networks.ea_s);
         if (gw_mtu) {
             build_lrouter_ingress_nat_check_pkt_len(lflows, nat, od, is_v6,
-                                                    match, actions, gw_mtu,
+                                                    ctx, gw_mtu,
                                                     l3dgw_port, meter_groups,
                                                     lflow_ref);
         }
@@ -18824,7 +18899,7 @@ build_lrouter_nat_defrag_and_lb(
     const struct lr_stateful_record *lr_stateful_rec,
     const struct ovn_datapath *od, struct lflow_table *lflows,
     const struct hmap *ls_ports,
-    struct ds *match, struct ds *actions,
+    struct lflow_builder_context *ctx,
     const struct shash *meter_groups,
     const struct chassis_features *features,
     struct lflow_ref *lflow_ref)
@@ -18840,24 +18915,28 @@ build_lrouter_nat_defrag_and_lb(
      * related traffic such as an ICMP Port Unreachable through
      * that's generated from a non-listening UDP port.  */
     if (lr_stateful_rec->has_lb_vip) {
-        ds_clear(match);
+        lflow_builder_context_clear(ctx);
 
-        ds_put_cstr(match, "ct.rel && !ct.est && !ct.new && !ct.rpl");
-        size_t match_len = match->length;
+        lflow_builder_put_cstr(ctx, match,
+                               "ct.rel && !ct.est && !ct.new && !ct.rpl");
+        lflow_builder_context_save(ctx);
 
-        ds_put_cstr(match, " && ct_mark.skip_snat == 1");
-        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70, ds_cstr(match),
+        lflow_builder_put_cstr(ctx, match, " && ct_mark.skip_snat == 1");
+        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70,
+                      lflow_builder_cstr(ctx, match),
                       "flags.skip_snat_for_lb = 1; ct_commit_nat;",
                       lflow_ref);
 
-        ds_truncate(match, match_len);
-        ds_put_cstr(match, " && ct_mark.force_snat == 1");
-        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70, ds_cstr(match),
+        lflow_builder_context_restore(ctx);
+        lflow_builder_put_cstr(ctx, match, " && ct_mark.force_snat == 1");
+        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70,
+                      lflow_builder_cstr(ctx, match),
                       "flags.force_snat_for_lb = 1; ct_commit_nat;",
                       lflow_ref);
 
-        ds_truncate(match, match_len);
-        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 50, ds_cstr(match),
+        lflow_builder_context_restore(ctx);
+        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 50,
+                      lflow_builder_cstr(ctx, match),
                       "ct_commit_nat;", lflow_ref);
 
         /* Ingress DNAT (Priority 50/70).
@@ -18865,25 +18944,29 @@ build_lrouter_nat_defrag_and_lb(
          * Pass the traffic that is already established to the next table with
          * proper flags set.
          */
-        ds_clear(match);
+        lflow_builder_context_clear(ctx);
 
-        ds_put_cstr(match, "ct.est && !ct.rel && !ct.new && !ct.rpl && "
-                           "ct_mark.natted");
-        match_len = match->length;
+        lflow_builder_put_cstr(ctx, match,
+                               "ct.est && !ct.rel && !ct.new && !ct.rpl && "
+                               "ct_mark.natted");
+        lflow_builder_context_save(ctx);
 
-        ds_put_cstr(match, " && ct_mark.skip_snat == 1");
-        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70, ds_cstr(match),
+        lflow_builder_put_cstr(ctx, match, " && ct_mark.skip_snat == 1");
+        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70,
+                      lflow_builder_cstr(ctx, match),
                       "flags.skip_snat_for_lb = 1; next;",
                       lflow_ref);
 
-        ds_truncate(match, match_len);
-        ds_put_cstr(match, " && ct_mark.force_snat == 1");
-        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70, ds_cstr(match),
+        lflow_builder_context_restore(ctx);
+        lflow_builder_put_cstr(ctx, match, " && ct_mark.force_snat == 1");
+        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 70,
+                      lflow_builder_cstr(ctx, match),
                       "flags.force_snat_for_lb = 1; next;",
                       lflow_ref);
 
-        ds_truncate(match, match_len);
-        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 50, ds_cstr(match),
+        lflow_builder_context_restore(ctx);
+        ovn_lflow_add(lflows, od, S_ROUTER_IN_DNAT, 50,
+                      lflow_builder_cstr(ctx, match),
                       "next;", lflow_ref);
 
         /* Add connection tracking field extraction flows for ct.new packets.
@@ -18934,25 +19017,25 @@ build_lrouter_nat_defrag_and_lb(
          * egress pipeline. */
         if (stateless) {
             build_lrouter_in_unsnat_stateless_flow(lflows, od, nat_entry,
-                                                   match,
+                                                   ctx,
                                                    nat_entry->is_distributed,
                                                    is_v6,
                                                    nat_entry->l3dgw_port,
                                                    lflow_ref);
         } else if (lrouter_use_common_zone(od)) {
-            build_lrouter_in_unsnat_in_czone_flow(lflows, od, nat_entry, match,
+            build_lrouter_in_unsnat_in_czone_flow(lflows, od, nat_entry, ctx,
                                                   nat_entry->is_distributed,
                                                   is_v6, nat_entry->l3dgw_port,
                                                   lflow_ref);
         } else {
-            build_lrouter_in_unsnat_flow(lflows, od, nat_entry, match,
+            build_lrouter_in_unsnat_flow(lflows, od, nat_entry, ctx,
                                          nat_entry->is_distributed,
                                          is_v6, nat_entry->l3dgw_port,
                                          lflow_ref);
         }
         /* S_ROUTER_IN_DNAT */
         build_lrouter_in_dnat_flow(lflows, od, lrnat_rec, nat_entry,
-                                   meter_groups, match, actions,
+                                   meter_groups, ctx,
                                    nat_entry->is_distributed,
                                    cidr_bits, is_v6, nat_entry->l3dgw_port,
                                    stateless, lflow_ref);
@@ -18969,35 +19052,37 @@ build_lrouter_nat_defrag_and_lb(
                  * destination IP equals to the NAT external IP, to avoid loop.
                  * The packets must have gone through DNAT/unSNAT stage but
                  * failed to convert the destination. */
-                ds_clear(match);
-                ds_put_format(
+                lflow_builder_context_clear(ctx);
+                lflow_builder_put_format(ctx,
                     match, "inport == %s && outport == %s && ip%s.dst == %s",
                     nat_entry->l3dgw_port->json_key,
                     nat_entry->l3dgw_port->json_key,
                     is_v6 ? "6" : "4", nat->external_ip);
                 ovn_lflow_add(lflows, od, S_ROUTER_IN_ARP_RESOLVE, 150,
-                              ds_cstr(match), debug_drop_action(), lflow_ref,
+                              lflow_builder_cstr(ctx, match),
+                              debug_drop_action(), lflow_ref,
                               WITH_HINT(&nat->header_));
                 /* Now for packets coming from other (downlink) LRPs, allow ARP
                  * resolve for the NAT IP, so that such packets can be
                  * forwarded for E/W NAT. */
-                ds_clear(match);
-                ds_put_format(
+                lflow_builder_context_clear(ctx);
+                lflow_builder_put_format(ctx,
                     match, "outport == %s && %s == %s",
                     nat_entry->l3dgw_port->json_key,
                     is_v6 ? REG_NEXT_HOP_IPV6 : REG_NEXT_HOP_IPV4,
                     nat->external_ip);
-                ds_clear(actions);
-                ds_put_format(
+                lflow_builder_put_format(ctx,
                     actions, "eth.dst = %s; next;",
                     nat_entry->is_distributed ? nat->external_mac :
                     nat_entry->l3dgw_port->lrp_networks.ea_s);
                 ovn_lflow_add(lflows, od, S_ROUTER_IN_ARP_RESOLVE, 100,
-                              ds_cstr(match), ds_cstr(actions), lflow_ref,
+                              lflow_builder_cstr(ctx, match),
+                              lflow_builder_cstr(ctx, actions),
+                              lflow_ref,
                               WITH_HINT(&nat->header_));
                 if (od->redirect_bridged && nat_entry->is_distributed) {
-                    ds_clear(match);
-                    ds_put_format(
+                    lflow_builder_context_clear(ctx);
+                    lflow_builder_put_format(ctx,
                             match,
                             "outport == %s && ip%s.src == %s "
                             "&& is_chassis_resident(\"%s\")",
@@ -19005,16 +19090,17 @@ build_lrouter_nat_defrag_and_lb(
                                        const struct ovn_port *)->json_key,
                             is_v6 ? "6" : "4", nat->logical_ip,
                             nat->logical_port);
-                    ds_clear(actions);
                     if (is_v6) {
-                        ds_put_cstr(actions,
+                        lflow_builder_put_cstr(ctx, actions,
                             "get_nd(outport, " REG_NEXT_HOP_IPV6 "); next;");
                     } else {
-                        ds_put_cstr(actions,
+                        lflow_builder_put_cstr(ctx, actions,
                             "get_arp(outport, " REG_NEXT_HOP_IPV4 "); next;");
                     }
                     ovn_lflow_add(lflows, od, S_ROUTER_IN_ARP_RESOLVE, 90,
-                                  ds_cstr(match), ds_cstr(actions), lflow_ref,
+                                  lflow_builder_cstr(ctx, match),
+                                  lflow_builder_cstr(ctx, actions),
+                                  lflow_ref,
                                   WITH_HINT(&nat->header_));
                 }
                 sset_add(&nat_entries, nat->external_ip);
@@ -19023,14 +19109,14 @@ build_lrouter_nat_defrag_and_lb(
 
         if (use_common_zone) {
             /* S_ROUTER_OUT_DNAT_LOCAL */
-            build_lrouter_out_is_dnat_local(lflows, od, nat, match, actions,
+            build_lrouter_out_is_dnat_local(lflows, od, nat, ctx,
                                             nat_entry->is_distributed,
                                             is_v6, nat_entry->l3dgw_port,
                                             lflow_ref);
         }
 
         /* S_ROUTER_OUT_UNDNAT */
-        build_lrouter_out_undnat_flow(lflows, od, nat_entry, match, actions,
+        build_lrouter_out_undnat_flow(lflows, od, nat_entry, ctx,
                                       nat_entry->is_distributed,
                                       nat_entry->mac, is_v6,
                                       nat_entry->l3dgw_port,
@@ -19040,22 +19126,20 @@ build_lrouter_nat_defrag_and_lb(
          * source ip address that needs to be SNATted to a external ip
          * address. */
         if (stateless) {
-            build_lrouter_out_snat_stateless_flow(lflows, od, nat_entry, match,
-                                                  actions,
+            build_lrouter_out_snat_stateless_flow(lflows, od, nat_entry, ctx,
                                                   nat_entry->is_distributed,
                                                   nat_entry->mac, cidr_bits,
                                                   is_v6, nat_entry->l3dgw_port,
                                                   lflow_ref);
         } else if (lrouter_use_common_zone(od)) {
-            build_lrouter_out_snat_in_czone_flow(lflows, od, nat_entry, match,
-                                                 actions,
+            build_lrouter_out_snat_in_czone_flow(lflows, od, nat_entry, ctx,
                                                  nat_entry->is_distributed,
                                                  nat_entry->mac,
                                                  cidr_bits, is_v6,
                                                  nat_entry->l3dgw_port,
                                                  lflow_ref);
         } else {
-            build_lrouter_out_snat_flow(lflows, od, nat_entry, match, actions,
+            build_lrouter_out_snat_flow(lflows, od, nat_entry, ctx,
                                         nat_entry->is_distributed,
                                         nat_entry->mac, cidr_bits, is_v6,
                                         nat_entry->l3dgw_port, lflow_ref,
@@ -19063,7 +19147,7 @@ build_lrouter_nat_defrag_and_lb(
         }
 
         /* S_ROUTER_IN_ADMISSION - S_ROUTER_IN_IP_INPUT */
-        build_lrouter_ingress_flow(lflows, od, nat_entry, match, actions,
+        build_lrouter_ingress_flow(lflows, od, nat_entry, ctx,
                                    nat_entry->mac, nat_entry->is_distributed,
                                    is_v6, nat_entry->l3dgw_port,
                                    meter_groups, lflow_ref);
@@ -19078,12 +19162,11 @@ build_lrouter_nat_defrag_and_lb(
          * src addresses.
          */
         if (nat_entry->is_distributed) {
-            ds_clear(match);
-            ds_clear(actions);
-            ds_put_format(match,
-                          "ip%s.src == %s && outport == %s",
-                          is_v6 ? "6" : "4", nat->logical_ip,
-                          nat_entry->l3dgw_port->json_key);
+            lflow_builder_context_clear(ctx);
+            lflow_builder_put_format(ctx, match,
+                                     "ip%s.src == %s && outport == %s",
+                                     is_v6 ? "6" : "4", nat->logical_ip,
+                                     nat_entry->l3dgw_port->json_key);
             /* Add a rule to drop traffic from a distributed NAT if
              * the virtual port has not claimed yet becaused otherwise
              * the traffic will be centralized misconfiguring the TOR switch.
@@ -19092,17 +19175,22 @@ build_lrouter_nat_defrag_and_lb(
                                                 nat->logical_port);
             if (op && op->nbsp && !strcmp(op->nbsp->type, "virtual")) {
                 ovn_lflow_add(lflows, od, S_ROUTER_IN_GW_REDIRECT, 80,
-                              ds_cstr(match), debug_drop_action(), lflow_ref,
+                              lflow_builder_cstr(ctx, match),
+                              debug_drop_action(), lflow_ref,
                               WITH_HINT(&nat->header_));
             }
-            ds_put_format(match, " && is_chassis_resident(\"%s\")",
-                          nat->logical_port);
-            ds_put_format(actions, "eth.src = %s; %s = %s; next;",
-                          nat->external_mac,
-                          is_v6 ? REG_SRC_IPV6 : REG_SRC_IPV4,
-                          nat->external_ip);
+            lflow_builder_put_format(ctx, match,
+                                     " && is_chassis_resident(\"%s\")",
+                                     nat->logical_port);
+            lflow_builder_put_format(ctx, actions,
+                                     "eth.src = %s; %s = %s; next;",
+                                     nat->external_mac,
+                                     is_v6 ? REG_SRC_IPV6 : REG_SRC_IPV4,
+                                     nat->external_ip);
             ovn_lflow_add(lflows, od, S_ROUTER_IN_GW_REDIRECT, 100,
-                          ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          lflow_builder_cstr(ctx, match),
+                          lflow_builder_cstr(ctx, actions),
+                          lflow_ref,
                           WITH_HINT(&nat->header_));
         }
 
@@ -19113,37 +19201,43 @@ build_lrouter_nat_defrag_and_lb(
          * ingress pipeline with inport = outport. */
         if (!vector_is_empty(&od->l3dgw_ports)) {
             /* Distributed router. */
-            ds_clear(match);
-            ds_put_format(match, "ip%s.dst == %s && outport == %s",
-                          is_v6 ? "6" : "4",
-                          nat->external_ip,
-                          nat_entry->l3dgw_port->json_key);
+            lflow_builder_context_clear(ctx);
+            lflow_builder_put_format(ctx, match,
+                                     "ip%s.dst == %s && outport == %s",
+                                     is_v6 ? "6" : "4",
+                                     nat->external_ip,
+                                     nat_entry->l3dgw_port->json_key);
             if (!nat_entry->is_distributed) {
-                ds_put_format(match, " && is_chassis_resident(%s)",
-                              nat_entry->l3dgw_port->cr_port->json_key);
+                lflow_builder_put_format(
+                    ctx, match, " && is_chassis_resident(%s)",
+                    nat_entry->l3dgw_port->cr_port->json_key);
             } else {
-                ds_put_format(match, " && is_chassis_resident(\"%s\")",
-                              nat->logical_port);
+                lflow_builder_put_format(ctx, match,
+                                         " && is_chassis_resident(\"%s\")",
+                                         nat->logical_port);
             }
 
-            ds_clear(actions);
-            ds_put_format(actions,
-                          "clone { ct_clear; "
-                          "inport = outport; outport = \"\"; "
-                          "eth.dst <-> eth.src; "
-                          "flags = 0; flags.loopback = 1; ");
+            lflow_builder_put_cstr(ctx, actions,
+                                   "clone { ct_clear; "
+                                   "inport = outport; outport = \"\"; "
+                                   "eth.dst <-> eth.src; "
+                                   "flags = 0; flags.loopback = 1; ");
             if (use_common_zone) {
-                ds_put_cstr(actions, "flags.use_snat_zone = "
-                            REGBIT_DST_NAT_IP_LOCAL"; ");
+                lflow_builder_put_cstr(ctx, actions,
+                                       "flags.use_snat_zone = "
+                                       REGBIT_DST_NAT_IP_LOCAL"; ");
             }
             for (int j = 0; j < MFF_N_LOG_REGS; j++) {
-                ds_put_format(actions, "reg%d = 0; ", j);
+                lflow_builder_put_format(ctx, actions, "reg%d = 0; ", j);
             }
-            ds_put_format(actions, REGBIT_EGRESS_LOOPBACK" = 1; "
-                          "next(pipeline=ingress, table=%d); };",
-                          ovn_stage_get_table(S_ROUTER_IN_ADMISSION));
+            lflow_builder_put_format(ctx, actions,
+                REGBIT_EGRESS_LOOPBACK" = 1; "
+                "next(pipeline=ingress, table=%d); };",
+                ovn_stage_get_table(S_ROUTER_IN_ADMISSION));
             ovn_lflow_add(lflows, od, S_ROUTER_OUT_EGR_LOOP, 100,
-                          ds_cstr(match), ds_cstr(actions), lflow_ref,
+                          lflow_builder_cstr(ctx, match),
+                          lflow_builder_cstr(ctx, actions),
+                          lflow_ref,
                           WITH_HINT(&nat->header_));
         }
     }
@@ -19180,24 +19274,25 @@ build_lrouter_nat_defrag_and_lb(
         const struct ovn_port *dgp;
         VECTOR_FOR_EACH (&od->l3dgw_ports, dgp) {
             build_dgp_lrouter_commit_all(od, dgp, lflows, features,
-                                         match, lflow_ref);
+                                         ctx, lflow_ref);
         }
     }
 
     if (use_common_zone && od->nbr->n_nat) {
-        ds_clear(match);
-        ds_put_cstr(match, "ip && ct_mark.natted == 1");
+        lflow_builder_context_clear(ctx);
+        lflow_builder_put_cstr(ctx, match, "ip && ct_mark.natted == 1");
         /* This flow is unique since it is in the egress pipeline but checks
          * the value of ct_label.natted, which would have been set in the
          * ingress pipeline. If a change is ever introduced that clears or
          * otherwise invalidates the ct_label between the ingress and egress
          * pipelines, then an alternative will need to be devised.
          */
-        ds_clear(actions);
-        ds_put_cstr(actions, REGBIT_DST_NAT_IP_LOCAL" = 1; next;");
+        lflow_builder_put_cstr(ctx, actions,
+                               REGBIT_DST_NAT_IP_LOCAL" = 1; next;");
         ovn_lflow_add(lflows, od, S_ROUTER_OUT_CHECK_DNAT_LOCAL, 50,
-                      ds_cstr(match), ds_cstr(actions), lflow_ref,
-                      WITH_HINT(&od->nbr->header_));
+                      lflow_builder_cstr(ctx, match),
+                      lflow_builder_cstr(ctx, actions),
+                      lflow_ref, WITH_HINT(&od->nbr->header_));
 
     }
 
@@ -19471,8 +19566,7 @@ build_lr_stateful_flows(const struct lr_stateful_record *lr_stateful_rec,
                         const struct ovn_datapaths *lr_datapaths,
                         struct lflow_table *lflows,
                         const struct hmap *ls_ports,
-                        struct ds *match,
-                        struct ds *actions,
+                        struct lflow_builder_context *ctx,
                         const struct shash *meter_groups,
                         const struct chassis_features *features)
 {
@@ -19482,10 +19576,10 @@ build_lr_stateful_flows(const struct lr_stateful_record *lr_stateful_rec,
     ovs_assert(uuid_equals(&od->nbr->header_.uuid,
                            &lr_stateful_rec->nbr_uuid));
     build_lrouter_nat_defrag_and_lb(lr_stateful_rec, od, lflows, ls_ports,
-                                    match, actions, meter_groups,
+                                    ctx, meter_groups,
                                     features, lr_stateful_rec->lflow_ref);
     build_lr_gateway_redirect_flows_for_nats(od, lr_stateful_rec->lrnat_rec,
-                                             lflows, match, actions,
+                                             lflows, ctx,
                                              lr_stateful_rec->lflow_ref);
     build_lrouter_arp_nd_for_datapath(od, lr_stateful_rec->lrnat_rec,
                                       lflows, meter_groups,
@@ -20403,8 +20497,7 @@ struct lswitch_flow_build_info {
     const struct sset *bfd_ports;
     const struct chassis_features *features;
     char *svc_check_match;
-    struct ds match;
-    struct ds actions;
+    struct lflow_builder_context builder_ctx;
     size_t thread_lflow_counter;
     const char *svc_monitor_mac;
     const struct sampling_app_table *sampling_apps;
@@ -20438,7 +20531,7 @@ build_lswitch_and_lrouter_iterate_by_ls(struct ovn_datapath *od,
     build_lswitch_dns_lookup_and_response(od, lsi->lflows, lsi->meter_groups,
                                           NULL);
     build_lswitch_dhcp_and_dns_defaults(od, lsi->lflows, NULL);
-    build_lswitch_destination_lookup_bmcast(od, lsi->lflows, &lsi->actions,
+    build_lswitch_destination_lookup_bmcast(od, lsi->lflows, &lsi->builder_ctx,
                                             lsi->meter_groups, NULL);
     build_lswitch_output_port_sec_od(od, lsi->lflows, NULL);
     /* CT extraction flows are built with stateful flows, but default rule is
@@ -20451,7 +20544,7 @@ build_lswitch_and_lrouter_iterate_by_ls(struct ovn_datapath *od,
     } else {
         build_lswitch_lflows_l2_unknown(od, lsi->lflows, NULL);
     }
-    build_mcast_flood_lswitch(od, lsi->lflows, &lsi->actions, NULL);
+    build_mcast_flood_lswitch(od, lsi->lflows, &lsi->builder_ctx, NULL);
 }
 
 /* Helper function to combine all lflow generation which is iterated by
@@ -20463,8 +20556,7 @@ build_lswitch_and_lrouter_iterate_by_lr(struct ovn_datapath *od,
 {
     ovs_assert(od->nbr);
     build_adm_ctrl_flows_for_lrouter(od, lsi->lflows, od->datapath_lflows);
-    build_neigh_learning_flows_for_lrouter(od, lsi->lflows, &lsi->match,
-                                           &lsi->actions,
+    build_neigh_learning_flows_for_lrouter(od, lsi->lflows, &lsi->builder_ctx,
                                            lsi->meter_groups,
                                            od->datapath_lflows);
     build_ND_RA_flows_for_lrouter(od, lsi->lflows, od->datapath_lflows);
@@ -20473,25 +20565,25 @@ build_lswitch_and_lrouter_iterate_by_lr(struct ovn_datapath *od,
     build_route_flows_for_lrouter(od, lsi->lflows,
                                   lsi->route_data, lsi->route_tables,
                                   lsi->bfd_ports, lsi->lr_ports);
-    build_mcast_lookup_flows_for_lrouter(od, lsi->lflows, &lsi->match,
+    build_mcast_lookup_flows_for_lrouter(od, lsi->lflows, &lsi->builder_ctx,
                                          od->datapath_lflows);
     build_default_ingress_policy_flows_for_lrouter(od, lsi->lflows,
                                            od->datapath_lflows);
     build_arp_resolve_flows_for_lrouter(od, lsi->lflows, od->datapath_lflows);
     build_check_pkt_len_flows_for_lrouter(od, lsi->lflows, lsi->lr_ports,
-                                          &lsi->match, &lsi->actions,
+                                          &lsi->builder_ctx,
                                           lsi->meter_groups,
                                           od->datapath_lflows,
                                           lsi->features);
-    build_gateway_redirect_flows_for_lrouter(od, lsi->lflows, &lsi->match,
-                                             &lsi->actions,
+    build_gateway_redirect_flows_for_lrouter(od, lsi->lflows,
+                                             &lsi->builder_ctx,
                                              od->datapath_lflows);
     build_arp_request_flows_for_lrouter(od, lsi->lflows, lsi->meter_groups,
                                         od->datapath_lflows);
     build_ecmp_stateful_egr_flows_for_lrouter(od, lsi->lflows,
                                               od->datapath_lflows);
-    build_lrouter_network_id_flows(od, lsi->lflows, &lsi->match,
-                                   &lsi->actions, od->datapath_lflows);
+    build_lrouter_network_id_flows(od, lsi->lflows, &lsi->builder_ctx,
+                                   od->datapath_lflows);
     build_misc_local_traffic_drop_flows_for_lrouter(od, lsi->lflows,
                                                     od->datapath_lflows);
 
@@ -20555,38 +20647,37 @@ build_lswitch_and_lrouter_iterate_by_lrp(struct ovn_port *op,
 {
     ovs_assert(op->nbrp);
 
-    build_adm_ctrl_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                          &lsi->actions, op->lflow_ref);
-    build_neigh_learning_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                                &lsi->actions, op->lflow_ref);
-    build_ND_RA_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                       &lsi->actions, lsi->meter_groups,
-                                       op->lflow_ref);
-    build_arp_resolve_flows_for_lrp(op, lsi->lflows,
-                                    &lsi->match, &lsi->actions, op->lflow_ref);
-    build_egress_delivery_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                                 &lsi->actions,
+    build_adm_ctrl_flows_for_lrouter_port(op, lsi->lflows, &lsi->builder_ctx,
+                                          op->lflow_ref);
+    build_neigh_learning_flows_for_lrouter_port(op, lsi->lflows,
+                                                &lsi->builder_ctx,
+                                                op->lflow_ref);
+    build_ND_RA_flows_for_lrouter_port(op, lsi->lflows, &lsi->builder_ctx,
+                                       lsi->meter_groups, op->lflow_ref);
+    build_arp_resolve_flows_for_lrp(op, lsi->lflows, &lsi->builder_ctx,
+                                    op->lflow_ref);
+    build_egress_delivery_flows_for_lrouter_port(op, lsi->lflows,
+                                                 &lsi->builder_ctx,
                                                  op->lflow_ref);
-    build_dhcpv6_reply_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
+    build_dhcpv6_reply_flows_for_lrouter_port(op, lsi->lflows,
+                                              &lsi->builder_ctx,
                                               op->lflow_ref);
-    build_dhcp_relay_flows_for_lrouter_port(op, lsi->lflows, &lsi->match,
-                                            &lsi->actions, op->lflow_ref,
-                                            lsi->meter_groups);
-    build_ipv6_input_flows_for_lrouter_port(op, lsi->lflows,
-                                            &lsi->match, &lsi->actions,
+    build_dhcp_relay_flows_for_lrouter_port(op, lsi->lflows, &lsi->builder_ctx,
+                                            op->lflow_ref, lsi->meter_groups);
+    build_ipv6_input_flows_for_lrouter_port(op, lsi->lflows, &lsi->builder_ctx,
                                             lsi->meter_groups,
                                             op->lflow_ref);
-    build_lrouter_ipv4_ip_input(op, lsi->lflows, &lsi->match, &lsi->actions,
+    build_lrouter_ipv4_ip_input(op, lsi->lflows, &lsi->builder_ctx,
                                 lsi->meter_groups, lsi->bfd_ports,
                                 op->lflow_ref);
-    build_lrouter_icmp_packet_toobig_admin_flows(op, lsi->lflows, &lsi->match,
-                                                 &lsi->actions, op->lflow_ref);
-    build_lrouter_routing_protocol_redirect(op, lsi->lflows, &lsi->match,
-                                            &lsi->actions, op->lflow_ref,
-                                            lsi->ls_ports, lsi->bfd_ports);
+    build_lrouter_icmp_packet_toobig_admin_flows(op, lsi->lflows,
+                                                 &lsi->builder_ctx,
+                                                 op->lflow_ref);
+    build_lrouter_routing_protocol_redirect(op, lsi->lflows, &lsi->builder_ctx,
+                                            op->lflow_ref, lsi->ls_ports,
+                                            lsi->bfd_ports);
     build_ecmp_stateful_egr_flows_for_lrouter_port(op, lsi->lflows,
-                                                   &lsi->match,
-                                                   &lsi->actions,
+                                                   &lsi->builder_ctx,
                                                    op->lflow_ref);
 }
 
@@ -20653,11 +20744,11 @@ build_lflows_thread(void *arg)
                     }
                     build_lswitch_and_lrouter_iterate_by_lsp(
                         op, lsi->ls_ports, lsi->lr_ports, lsi->meter_groups,
-                        &lsi->match, &lsi->actions, lsi->svc_monitor_mac,
+                        &lsi->builder_ctx, lsi->svc_monitor_mac,
                         lsi->lflows);
                     build_lbnat_lflows_iterate_by_lsp(
-                        op, lsi->lr_stateful_table, &lsi->match,
-                        &lsi->actions, lsi->lflows);
+                        op, lsi->lr_stateful_table, &lsi->builder_ctx,
+                        lsi->lflows);
                 }
             }
             for (bnum = control->id;
@@ -20672,7 +20763,7 @@ build_lflows_thread(void *arg)
                     build_lswitch_and_lrouter_iterate_by_lrp(op, lsi);
                     build_lbnat_lflows_iterate_by_lrp(
                         op, lsi->lr_stateful_table, lsi->meter_groups,
-                        lsi->bfd_ports, &lsi->match, &lsi->actions,
+                        lsi->bfd_ports, &lsi->builder_ctx,
                         lsi->lflows);
                 }
             }
@@ -20694,23 +20785,22 @@ build_lflows_thread(void *arg)
                                                        lsi->ls_ports,
                                                        lsi->svc_monitor_mac,
                                                        lsi->lflows,
-                                                       &lsi->match,
-                                                       &lsi->actions);
+                                                       &lsi->builder_ctx);
                     build_lrouter_defrag_flows_for_lb(lb_dps, lsi->lflows,
                                                       lsi->lr_datapaths,
-                                                      &lsi->match);
+                                                      &lsi->builder_ctx);
                     build_lrouter_flows_for_lb(lb_dps, lsi->lflows,
                                                lsi->meter_groups,
                                                lsi->lr_datapaths,
                                                lsi->lr_stateful_table,
                                                lsi->ls_ports,
                                                &svc_mons_data,
-                                               &lsi->match, &lsi->actions);
+                                               &lsi->builder_ctx);
                     build_lswitch_flows_for_lb(lb_dps, lsi->lflows,
                                                lsi->meter_groups,
                                                lsi->ls_datapaths,
                                                &svc_mons_data,
-                                               &lsi->match, &lsi->actions);
+                                               &lsi->builder_ctx);
                 }
             }
             for (bnum = control->id;
@@ -20724,7 +20814,7 @@ build_lflows_thread(void *arg)
                     }
                     build_lr_stateful_flows(lr_stateful_rec, lsi->lr_datapaths,
                                             lsi->lflows, lsi->ls_ports,
-                                            &lsi->match, &lsi->actions,
+                                            &lsi->builder_ctx,
                                             lsi->meter_groups,
                                             lsi->features);
                 }
@@ -20868,8 +20958,7 @@ build_lswitch_and_lrouter_flows(
             lsiv[index].route_tables = route_tables;
             lsiv[index].dp_route_policies = dp_route_policies;
             lsiv[index].sbrec_acl_id_table = sbrec_acl_id_table;
-            ds_init(&lsiv[index].match);
-            ds_init(&lsiv[index].actions);
+            lflow_builder_context_init(&lsiv[index].builder_ctx);
 
             build_lflows_pool->controls[index].data = &lsiv[index];
         }
@@ -20881,8 +20970,7 @@ build_lswitch_and_lrouter_flows(
                             current_lflow_table_size);
 
         for (index = 0; index < build_lflows_pool->size; index++) {
-            ds_destroy(&lsiv[index].match);
-            ds_destroy(&lsiv[index].actions);
+            lflow_builder_context_destroy(&lsiv[index].builder_ctx);
         }
         free(lsiv);
     } else {
@@ -20915,8 +21003,7 @@ build_lswitch_and_lrouter_flows(
             .route_data = route_data,
             .route_tables = route_tables,
             .dp_route_policies = dp_route_policies,
-            .match = DS_EMPTY_INITIALIZER,
-            .actions = DS_EMPTY_INITIALIZER,
+            .builder_ctx = LFLOW_BUILDER_CONTEXT_INITIALIZER,
             .sbrec_acl_id_table = sbrec_acl_id_table,
         };
 
@@ -20936,21 +21023,18 @@ build_lswitch_and_lrouter_flows(
             build_lswitch_and_lrouter_iterate_by_lsp(op, lsi.ls_ports,
                                                      lsi.lr_ports,
                                                      lsi.meter_groups,
-                                                     &lsi.match,
-                                                     &lsi.actions,
+                                                     &lsi.builder_ctx,
                                                      lsi.svc_monitor_mac,
                                                      lsi.lflows);
             build_lbnat_lflows_iterate_by_lsp(op, lsi.lr_stateful_table,
-                                              &lsi.match,
-                                              &lsi.actions, lsi.lflows);
+                                              &lsi.builder_ctx, lsi.lflows);
         }
         HMAP_FOR_EACH (op, key_node, lr_ports) {
             build_lswitch_and_lrouter_iterate_by_lrp(op, &lsi);
             build_lbnat_lflows_iterate_by_lrp(op, lsi.lr_stateful_table,
                                               lsi.meter_groups,
                                               lsi.bfd_ports,
-                                              &lsi.match,
-                                              &lsi.actions,
+                                              &lsi.builder_ctx,
                                               lsi.lflows);
         }
         stopwatch_stop(LFLOWS_PORTS_STOPWATCH_NAME, time_msec());
@@ -20958,25 +21042,25 @@ build_lswitch_and_lrouter_flows(
         HMAP_FOR_EACH (lb_dps, hmap_node, lb_dps_map) {
             build_lswitch_arp_nd_local_svc_mon(lb_dps, lsi.ls_ports,
                                                lsi.svc_monitor_mac,
-                                               lsi.lflows, &lsi.actions,
-                                               &lsi.match);
+                                               lsi.lflows, &lsi.builder_ctx);
             build_lrouter_defrag_flows_for_lb(lb_dps, lsi.lflows,
-                                              lsi.lr_datapaths, &lsi.match);
+                                              lsi.lr_datapaths,
+                                              &lsi.builder_ctx);
             build_lrouter_flows_for_lb(lb_dps, lsi.lflows, lsi.meter_groups,
                                        lsi.lr_datapaths, lsi.lr_stateful_table,
                                        lsi.ls_ports, svc_mons_data,
-                                       &lsi.match, &lsi.actions);
+                                       &lsi.builder_ctx);
             build_lswitch_flows_for_lb(lb_dps, lsi.lflows, lsi.meter_groups,
                                        lsi.ls_datapaths,
                                        svc_mons_data,
-                                       &lsi.match, &lsi.actions);
+                                       &lsi.builder_ctx);
         }
         stopwatch_stop(LFLOWS_LBS_STOPWATCH_NAME, time_msec());
         stopwatch_start(LFLOWS_LR_STATEFUL_STOPWATCH_NAME, time_msec());
         LR_STATEFUL_TABLE_FOR_EACH (lr_stateful_rec, lr_stateful_table) {
             build_lr_stateful_flows(lr_stateful_rec, lsi.lr_datapaths,
                                     lsi.lflows, lsi.ls_ports,
-                                    &lsi.match, &lsi.actions,
+                                    &lsi.builder_ctx,
                                     lsi.meter_groups, lsi.features);
         }
         stopwatch_stop(LFLOWS_LR_STATEFUL_STOPWATCH_NAME, time_msec());
@@ -21003,8 +21087,7 @@ build_lswitch_and_lrouter_flows(
                                                    dp_rp->lflow_ref);
         }
 
-        ds_destroy(&lsi.match);
-        ds_destroy(&lsi.actions);
+        lflow_builder_context_destroy(&lsi.builder_ctx);
     }
 
     free(svc_check_match);
@@ -21181,8 +21264,7 @@ lflow_handle_northd_lr_changes(struct tracked_dps *tracked_lrs,
         .lflows = lflows,
         .route_data = lflow_input->route_data,
         .route_tables = lflow_input->route_tables,
-        .match = DS_EMPTY_INITIALIZER,
-        .actions = DS_EMPTY_INITIALIZER,
+        .builder_ctx = LFLOW_BUILDER_CONTEXT_INITIALIZER,
     };
     HMAPX_FOR_EACH (hmapx_node, &tracked_lrs->crupdated) {
         struct ovn_datapath *od = hmapx_node->data;
@@ -21192,8 +21274,7 @@ lflow_handle_northd_lr_changes(struct tracked_dps *tracked_lrs,
         hmapx_add(dirty_lflow_refs, od->datapath_lflows);
     }
 
-    ds_destroy(&lsi.actions);
-    ds_destroy(&lsi.match);
+    lflow_builder_context_destroy(&lsi.builder_ctx);
 }
 
 void
@@ -21333,6 +21414,7 @@ lflow_handle_lr_stateful_changes(struct lr_stateful_tracked_data *trk_data,
                                  struct hmapx *dirty_lflow_refs)
 {
     struct lr_stateful_record *lr_stateful_rec;
+    struct lflow_builder_context ctx = LFLOW_BUILDER_CONTEXT_INITIALIZER;
     struct ds actions = DS_EMPTY_INITIALIZER;
     struct ds match = DS_EMPTY_INITIALIZER;
     struct hmapx_node *hmapx_node;
@@ -21350,8 +21432,7 @@ lflow_handle_lr_stateful_changes(struct lr_stateful_tracked_data *trk_data,
 
         /* Generate new lflows. */
         build_lr_stateful_flows(lr_stateful_rec, lflow_input->lr_datapaths,
-                                lflows, lflow_input->ls_ports,
-                                &match, &actions,
+                                lflows, lflow_input->ls_ports, &ctx,
                                 lflow_input->meter_groups,
                                 lflow_input->features);
         hmapx_add(dirty_lflow_refs, lr_stateful_rec->lflow_ref);
