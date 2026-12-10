@@ -72,31 +72,75 @@ bool lflow_ref_sync_lflows(struct lflow_ref *,
                            const struct sbrec_logical_flow_table *,
                            const struct sbrec_logical_dp_group_table *);
 
-/* Port-key hints and pointers to caller-owned scratch strings. */
-struct lflow_op_context {
-    struct ds *match;      /* Match expression. */
-    struct ds *actions;    /* Action sequence. */
-    uint32_t inport_key;   /* Required input port key, or zero. */
-    uint32_t outport_key;  /* Required output port key, or zero. */
-    bool inport_action;    /* Assigns a literal input port key. */
-    bool outport_action;   /* Assigns a literal output port key. */
+struct lflow_builder_context_hints {
+    uint32_t inport_key;  /* Matched input port key, or zero. */
+    uint32_t outport_key; /* Matched output port key, or zero. */
+    bool inport_action;   /* True if the action assigns an input port key. */
+    bool outport_action;  /* True if the action assigns an output port key. */
+};
+
+/* Saved checkpoint including how long the current builder context match and
+ * actions are and also the exact hints at that position.  Useful in case
+ * multiple logical flows share the same "prefix" context.
+ */
+struct lflow_builder_checkpoint {
+    size_t match_len;
+    size_t actions_len;
+
+    struct lflow_builder_context_hints hints;
+};
+
+/* Lflow building context (match, actions and port key hints). */
+struct lflow_builder_context {
+    struct ds match;
+    struct ds actions;
+
+    struct lflow_builder_context_hints hints;
+    struct lflow_builder_checkpoint checkpoint;
 };
 
 /* Initialize with strings that remain valid for the life of the context. */
-#define LFLOW_OP_CONTEXT_INITIALIZER(MATCH, ACTIONS) \
-    { .match = (MATCH), .actions = (ACTIONS) }
+#define LFLOW_BUILDER_CONTEXT_INITIALIZER { \
+    .match = DS_EMPTY_INITIALIZER,          \
+    .actions = DS_EMPTY_INITIALIZER         \
+}
 
-void lflow_op_context_clear(struct lflow_op_context *);
-void lflow_op_context_clear_match(struct lflow_op_context *);
-void lflow_op_context_clear_actions(struct lflow_op_context *);
-void lflow_op_context_restore_unkeyed_match(struct lflow_op_context *,
-                                            size_t length);
-void lflow_op_context_clone_match(struct lflow_op_context *dst,
-                                  const struct lflow_op_context *src);
-void lflow_match_inport(struct lflow_op_context *, uint32_t key);
-void lflow_match_outport(struct lflow_op_context *, uint32_t key);
-void lflow_action_set_inport(struct lflow_op_context *, uint32_t key);
-void lflow_action_set_outport(struct lflow_op_context *, uint32_t key);
+void lflow_builder_context_init(struct lflow_builder_context *);
+void lflow_builder_context_destroy(struct lflow_builder_context *);
+void lflow_builder_context_clear(struct lflow_builder_context *);
+void lflow_builder_context_clear_match(struct lflow_builder_context *);
+void lflow_builder_context_clear_actions(struct lflow_builder_context *);
+
+void lflow_builder_match_inport(struct lflow_builder_context *, uint32_t key);
+void lflow_builder_match_outport(struct lflow_builder_context *, uint32_t key);
+void lflow_builder_action_set_inport(struct lflow_builder_context *,
+                                     uint32_t key);
+void lflow_builder_action_set_outport(struct lflow_builder_context *,
+                                      uint32_t key);
+
+#define lflow_builder_put_format(CTX, MATCH_OR_ACTIONS, FMT, ...) \
+    ds_put_format(&(CTX)->MATCH_OR_ACTIONS, FMT, __VA_ARGS__)
+
+#define lflow_builder_put_valist(CTX, MATCH_OR_ACTIONS, FMT, ARGS) \
+    ds_put_format_valist(&(CTX)->MATCH_OR_ACTIONS, FMT, ARGS)
+
+#define lflow_builder_put_cstr(CTX, MATCH_OR_ACTIONS, STR) \
+    ds_put_cstr(&(CTX)->MATCH_OR_ACTIONS, STR)
+
+#define lflow_builder_put_char(CTX, MATCH_OR_ACTIONS, C) \
+    ds_put_char(&(CTX)->MATCH_OR_ACTIONS, C)
+
+#define lflow_builder_chomp(CTX, MATCH_OR_ACTIONS, C) \
+    ds_chomp(&(CTX)->MATCH_OR_ACTIONS, C)
+
+#define lflow_builder_cstr(CTX, MATCH_OR_ACTIONS) \
+    (ds_cstr(&(CTX)->MATCH_OR_ACTIONS))
+
+void lflow_builder_context_save(struct lflow_builder_context *);
+
+void lflow_builder_context_restore(struct lflow_builder_context *);
+void lflow_builder_context_clone(struct lflow_builder_context *dst,
+                                 const struct lflow_builder_context *src);
 
 struct lflow_table_add_args {
     struct lflow_table *table;
@@ -107,7 +151,7 @@ struct lflow_table_add_args {
     uint16_t priority;
     const char *match;
     const char *actions;
-    const struct lflow_op_context *ctx; /* Source of strings and key hints. */
+    const struct lflow_builder_context *ctx;
     const char *io_port;
     const char *ctrl_meter;
     const struct ovsdb_idl_row *stage_hint;
