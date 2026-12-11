@@ -3100,6 +3100,8 @@ tcp.flags = RST;
 
     <column name="tags">
       Key-value pairs with additional information about the logical flow.
+      <code>ovn-sbctl</code> and <code>ovn-trace</code> use the port key
+      tags to display names for tagged operands.
 
       <dl>
         <dt>in_out_port</dt>
